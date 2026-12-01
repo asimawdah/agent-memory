@@ -100,7 +100,7 @@ Each MCP server is configured with a project root, while all servers use the sam
 ## How indexing works
 
 1. Walk the project while skipping common generated directories and sensitive file names.
-2. Respect the root .gitignore file.
+2. Respect root and nested .gitignore files.
 3. Hash each supported text file. Unchanged files are not reparsed.
 4. Split content into overlapping line chunks and index those chunks with FTS5.
 5. Extract Python symbols using the standard-library AST; use conservative pattern extraction for other languages.

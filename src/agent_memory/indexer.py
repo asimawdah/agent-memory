@@ -148,7 +148,7 @@ def _extract_imports(text: str, language: str) -> list[tuple[str, int]]:
     return list(dict.fromkeys(result))
 
 
-def _ignored(relative: str, spec: GitIgnoreSpec | None) -> bool:
+def _ignored(relative: str, specs: list[tuple[str, GitIgnoreSpec]]) -> bool:
     parts = Path(relative).parts
     if any(part in IGNORED_DIRECTORIES for part in parts[:-1]):
         return True
@@ -157,19 +157,32 @@ def _ignored(relative: str, spec: GitIgnoreSpec | None) -> bool:
         return True
     if name.startswith(".env") and name not in {".env.example", ".env.sample", ".env.template"}:
         return True
-    return bool(spec and spec.match_file(relative))
+    # A nested ignore file only sees paths beneath its own directory.
+    for base, spec in specs:
+        local_path = relative if not base else Path(relative).relative_to(base).as_posix()
+        if spec.match_file(local_path):
+            return True
+    return False
 
 
 def _iter_project_files(root: Path, max_file_bytes: int):
-    gitignore = root / ".gitignore"
-    spec = None
-    if gitignore.is_file():
-        try:
-            spec = GitIgnoreSpec.from_lines(gitignore.read_text(encoding="utf-8").splitlines())
-        except (OSError, UnicodeError):
-            spec = None
+    ignore_specs: dict[str, GitIgnoreSpec] = {}
     for current, dirs, filenames in os.walk(root, followlinks=False):
         current_path = Path(current)
+        base = current_path.relative_to(root).as_posix()
+        ignore_file = current_path / ".gitignore"
+        if ignore_file.is_file():
+            try:
+                ignore_specs[base] = GitIgnoreSpec.from_lines(
+                    ignore_file.read_text(encoding="utf-8").splitlines()
+                )
+            except (OSError, UnicodeError):
+                pass
+        specs = [
+            (ignore_base, spec)
+            for ignore_base, spec in ignore_specs.items()
+            if not ignore_base or base == ignore_base or base.startswith(ignore_base + "/")
+        ]
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRECTORIES and not (current_path / d).is_symlink()]
         for filename in filenames:
             file_path = current_path / filename
@@ -177,7 +190,7 @@ def _iter_project_files(root: Path, max_file_bytes: int):
                 continue
             try:
                 relative = file_path.relative_to(root).as_posix()
-                if _ignored(relative, spec):
+                if _ignored(relative, specs):
                     continue
                 language = (
                     "dotenv-example"

@@ -45,7 +45,7 @@ All write operations use SQLite transactions. WAL mode allows concurrent readers
 
 ## Indexing safety
 
-The indexer does not follow symlinks. It skips common dependency/build/cache directories, root .gitignore matches, binary files, oversized files, environment files (except example/template files), and common credential/private-key filenames or extensions. These filters reduce accidental ingestion; they are not a substitute for filesystem permissions or a complete secret scanner.
+The indexer does not follow symlinks. It skips common dependency/build/cache directories, root and nested .gitignore matches, binary files, oversized files, environment files (except example/template files), and common credential/private-key filenames or extensions. These filters reduce accidental ingestion; they are not a substitute for filesystem permissions or a complete secret scanner.
 
 ## Retrieval contract
 
@@ -64,6 +64,6 @@ The token budget is an approximate character-based guard, not an exact tokenizer
 
 - Python symbols/imports use the standard-library AST. Other languages use regex-based extraction and therefore have incomplete syntax and scope information.
 - Import resolution is heuristic and only records local file edges when a target can be resolved.
-- The root .gitignore is applied; nested ignore files and .git/info/exclude are not yet processed.
+- Root and nested .gitignore files are applied conservatively; .git/info/exclude and negation-based re-inclusion across parent ignore files are not yet supported.
 - Memory quality controls (deduplication, confidence, expiry, superseding facts, and review workflow) are not implemented yet.
-- Index refresh is command/tool driven; no filesystem watcher is included in this first increment.
+- The optional polling watcher is available; native filesystem event notifications are not implemented.
