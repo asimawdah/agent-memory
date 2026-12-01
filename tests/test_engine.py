@@ -127,3 +127,31 @@ def test_context_reports_truncation_when_results_are_dropped(tmp_path: Path):
     context = get_context(database, root, "authentication", max_tokens=1, limit=8)
     assert context["limits"]["truncated"] is True
     assert context["limits"]["estimated_tokens"] >= 1
+
+
+def test_watcher_detects_file_changes_and_deletions(tmp_path: Path):
+    from agent_memory.watcher import project_snapshot, refresh_if_changed
+
+    root = make_project(tmp_path)
+    database = Database(tmp_path / "memory.sqlite3")
+    database.register_project(root)
+    snapshot, indexed = refresh_if_changed(database, root)
+    assert indexed is not None
+    unchanged, indexed = refresh_if_changed(database, root, snapshot)
+    assert indexed is None
+
+    target = root / "src" / "auth" / "repository.py"
+    target.write_text("class UpdatedAuthRepository:\n    pass\n", encoding="utf-8")
+    changed, indexed = refresh_if_changed(database, root, unchanged)
+    assert indexed is not None
+    assert changed != unchanged
+
+    target.unlink()
+    deleted, indexed = refresh_if_changed(database, root, changed)
+    assert indexed is not None
+    assert deleted != changed
+    with database.connect() as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM files WHERE path=?", ("src/auth/repository.py",)
+        ).fetchone()[0]
+    assert count == 0

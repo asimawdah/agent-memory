@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+from .watcher import watch_project
+
 from .config import database_path
 from .database import Database
 from .indexer import index_project
@@ -85,6 +87,22 @@ def _handle_status(args) -> int:
     return 0
 
 
+def _handle_watch(args) -> int:
+    database = _database(args)
+    root = _root(args)
+    database.register_project(root, args.name)
+
+    def report(result: dict) -> None:
+        _json({"event": "index_updated", **result})
+
+    print(f"Watching {root} (interval: {args.interval}s). Press Ctrl+C to stop.", file=sys.stderr)
+    try:
+        watch_project(database, root, interval=args.interval, on_index=report)
+    except KeyboardInterrupt:
+        print("Stopped watching.", file=sys.stderr)
+    return 0
+
+
 def _handle_mcp(args) -> int:
     try:
         from .mcp_server import run
@@ -149,6 +167,11 @@ def build_parser() -> argparse.ArgumentParser:
     status_parser = subparsers.add_parser("status", help="Show index and memory status for this project.")
     status_parser.add_argument("--root", default=".")
     status_parser.set_defaults(handler=_handle_status)
+
+    watch_parser = subparsers.add_parser("watch", help="Watch project files and refresh the index when they change.")
+    add_project_options(watch_parser)
+    watch_parser.add_argument("--interval", type=float, default=1.0, help="Polling interval in seconds (minimum 0.2).")
+    watch_parser.set_defaults(handler=_handle_watch)
 
     mcp_parser = subparsers.add_parser("mcp", help="Run the MCP server over stdio.")
     mcp_parser.add_argument("--root", default=".")

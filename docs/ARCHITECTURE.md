@@ -31,7 +31,7 @@ Agent Memory API
 Shared SQLite database (WAL)
 ~~~
 
-## Storage model
+## File watching\n\nThe optional watcher polls supported project-file metadata (modification time, size, and inode where available). When the snapshot changes, it invokes the existing SHA-256 incremental indexer. Metadata is only a change trigger: content hashes remain the source of truth for deciding which files need reparsing. Polling avoids platform-specific watcher dependencies and missed-event complexity, at the cost of configurable detection latency and periodic filesystem traversal.\n\n## Storage model
 
 - **projects** stores canonical project roots and index timestamps.
 - **files** stores indexed file metadata and content hashes.

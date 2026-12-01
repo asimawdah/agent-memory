@@ -15,7 +15,7 @@ Agent Memory is a local-first project knowledge engine designed to help AI codin
 - Basic import dependency edges when local import paths can be resolved.
 - Project-scoped and global memories.
 - Compact, JSON-serializable context packs with source paths and line ranges.
-- CLI commands and an optional MCP server over stdio.
+- CLI commands, an optional MCP server over stdio, and a dependency-free polling watcher.
 - Common generated directories, environment files, and credential-like files are excluded from indexing.
 
 ## Requirements
@@ -69,7 +69,7 @@ The database is stored in the operating system's user data directory using platf
 
 Override the location with AGENT_MEMORY_DB or the global --db option. The database is local and is not uploaded by Agent Memory.
 
-## Connect an MCP-compatible agent
+## Keep the index updated automatically\n\nRun the watcher from the project directory. It checks file metadata at the selected interval and refreshes the index when files are added, changed, or removed:\n\n~~~bash\nagent-memory watch --interval 1\n~~~\n\nThe watcher uses polling rather than OS-specific file notification APIs, so it works consistently across supported platforms without an extra dependency. The initial check indexes the project; subsequent checks only invoke the incremental indexer after a metadata change is detected. Stop it with Ctrl+C.\n\n## Connect an MCP-compatible agent
 
 Install the MCP extra, then register the server in your agent's MCP configuration. Example configuration for clients that support stdio MCP servers:
 
