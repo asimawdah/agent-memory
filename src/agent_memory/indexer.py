@@ -95,7 +95,7 @@ def _python_symbols(text: str) -> list[dict]:
 
     def visit(nodes, prefix: str = "") -> None:
         for node in nodes:
-            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
                 kind = "class" if isinstance(node, ast.ClassDef) else "function"
                 qualified = f"{prefix}.{node.name}" if prefix else node.name
                 lines = text.splitlines()
