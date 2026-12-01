@@ -15,7 +15,7 @@ def project_snapshot(root: str | Path, max_file_bytes: int = DEFAULT_MAX_FILE_BY
     """Return a cheap metadata snapshot keyed by project-relative file path."""
     project_root = Path(root).expanduser().resolve()
     snapshot = {}
-    for path, relative, _language, stat in _iter_project_files(project_root, max_file_bytes):
+    for _path, relative, _language, stat in _iter_project_files(project_root, max_file_bytes):
         snapshot[relative] = (stat.st_mtime_ns, stat.st_size, getattr(stat, "st_ino", 0))
     return snapshot
 
