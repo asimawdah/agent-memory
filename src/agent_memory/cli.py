@@ -18,7 +18,7 @@ def _json(value) -> None:
 
 
 def _database(args) -> Database:
-    return Database(database_path(getattr(args, "db", None)))
+    return Database(database_path(args.db))
 
 
 def _root(args) -> Path:

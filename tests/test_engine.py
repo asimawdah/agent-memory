@@ -115,3 +115,15 @@ def test_database_is_shared_between_project_roots(tmp_path: Path):
     database.register_project(first)
     database.register_project(second)
     assert len(database.list_projects()) == 2
+
+
+def test_context_reports_truncation_when_results_are_dropped(tmp_path: Path):
+    root = make_project(tmp_path)
+    database = Database(tmp_path / "memory.sqlite3")
+    database.register_project(root)
+    index_project(database, root)
+    remember(database, "authentication " + ("important design context " * 150), root=root)
+
+    context = get_context(database, root, "authentication", max_tokens=1, limit=8)
+    assert context["limits"]["truncated"] is True
+    assert context["limits"]["estimated_tokens"] >= 1

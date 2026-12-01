@@ -148,19 +148,27 @@ def get_context(
         "dependencies": relevant_edges,
         "limits": {"max_tokens": max_tokens, "note": "Token count is an estimate; keep source reads bounded."},
     }
-    budget_chars = max(500, max_tokens * 4)
-    serialized_size = len(str(pack))
-    while serialized_size > budget_chars and (pack["files"] or pack["memories"] or pack["symbols"]):
+    budget_chars = max(128, max(1, max_tokens) * 4)
+    was_truncated = False
+
+    def serialized_size() -> int:
+        import json
+
+        return len(json.dumps(pack, ensure_ascii=False, separators=(",", ":")))
+
+    while serialized_size() > budget_chars and (pack["files"] or pack["memories"] or pack["symbols"]):
         candidates = [
             (len(pack[key][-1].get("content", pack[key][-1].get("signature", ""))), key)
-            for key in ("files", "memories", "symbols") if pack[key]
+            for key in ("files", "memories", "symbols")
+            if pack[key]
         ]
         if not candidates:
             break
         _, key = max(candidates)
         pack[key].pop()
-        serialized_size = len(str(pack))
-    pack["limits"]["estimated_chars"] = len(str(pack))
+        was_truncated = True
+
+    pack["limits"]["estimated_chars"] = serialized_size()
     pack["limits"]["estimated_tokens"] = math.ceil(pack["limits"]["estimated_chars"] / 4)
-    pack["limits"]["truncated"] = serialized_size > budget_chars
+    pack["limits"]["truncated"] = was_truncated or serialized_size() > budget_chars
     return pack
