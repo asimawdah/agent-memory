@@ -169,7 +169,7 @@ def _iter_project_files(root: Path, max_file_bytes: int):
     ignore_specs: dict[str, GitIgnoreSpec] = {}
     for current, dirs, filenames in os.walk(root, followlinks=False):
         current_path = Path(current)
-        base = current_path.relative_to(root).as_posix()
+        base = "" if current_path == root else current_path.relative_to(root).as_posix()
         ignore_file = current_path / ".gitignore"
         if ignore_file.is_file():
             try:
