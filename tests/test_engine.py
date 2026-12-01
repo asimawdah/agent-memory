@@ -161,18 +161,18 @@ def test_nested_gitignore_rules_are_applied(tmp_path: Path):
     root = tmp_path / "nested-app"
     nested = root / "packages" / "mobile"
     nested.mkdir(parents=True)
-    (root / ".gitignore").write_text("root-secret.py\\n", encoding="utf-8")
-    (nested / ".gitignore").write_text("generated/\\n", encoding="utf-8")
-    (root / "root-secret.py").write_text("SECRET = True\\n", encoding="utf-8")
-    (nested / "keep.py").write_text("class MobileApp: pass\\n", encoding="utf-8")
+    (root / ".gitignore").write_text("root-secret.py\n", encoding="utf-8")
+    (nested / ".gitignore").write_text("generated/\n", encoding="utf-8")
+    (root / "root-secret.py").write_text("SECRET = True\n", encoding="utf-8")
+    (nested / "keep.py").write_text("class MobileApp: pass\n", encoding="utf-8")
     (nested / "generated").mkdir()
-    (nested / "generated" / "build.py").write_text("class Generated: pass\\n", encoding="utf-8")
+    (nested / "generated" / "build.py").write_text("class Generated: pass\n", encoding="utf-8")
 
     database = Database(tmp_path / "memory.sqlite3")
     database.register_project(root)
     result = index_project(database, root)
 
-    assert result.indexed == 1
+    assert result.indexed == 3  # root and nested .gitignore files plus keep.py
     search = search_code(database, root, "MobileApp")
     assert any(item["path"] == "packages/mobile/keep.py" for item in search["files"])
     assert not any("generated" in item["path"] for item in search["files"])
