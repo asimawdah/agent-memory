@@ -19,13 +19,22 @@ Agent Memory does not make an agent automatically remember without integration. 
 
 ## Install through your AI agent (recommended)
 
-Copy the complete prompt from [docs/AGENT_SETUP_PROMPT.md](docs/AGENT_SETUP_PROMPT.md) and give it to the AI agent while it is open in the project you want to connect.
+**Copy this short prompt and send it to your AI agent** while it is open in the project you want to connect:
 
-The agent should configure its own MCP connection, preserve existing settings, and add the project instructions needed for automatic memory use. No manual memory commands are part of the daily workflow. Some agents require one restart/reload after their MCP configuration changes.
+```text
+Set up Agent Memory in this project for automatic use.
 
-The MCP server can be launched from a compatible package runner. The recommended source is this repository:
+Follow the complete installation and integration instructions in:
+https://github.com/asimawdah/agent-memory/blob/main/docs/AGENT_SETUP_PROMPT.md
 
-`git+https://github.com/asimawdah/agent-memory.git`
+Read that guide first, then configure the MCP server for this AI agent, preserve existing settings, and add the required project instructions. Use your own permitted setup capabilities; do not ask me to run terminal commands. Verify the connection and report any step you could not complete.
+```
+
+That short prompt points the agent to the full, maintained setup guide. The guide explains how to detect the current agent, configure its MCP connection, and add automatic task-start retrieval and task-end memory saving instructions.
+
+No manual memory commands are part of the daily workflow. Some agents require a one-time restart/reload after their MCP configuration changes.
+
+For the full setup prompt and supported agent-specific instructions, see [docs/AGENT_SETUP_PROMPT.md](docs/AGENT_SETUP_PROMPT.md).
 
 ## What works today
 
