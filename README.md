@@ -2,148 +2,124 @@
 
 **One local brain. Every AI agent. Every project.**
 
-Agent Memory is a local-first project knowledge engine designed to help AI coding agents understand a codebase without rediscovering it from scratch on every task. It keeps one shared SQLite database on the developer's machine and exposes project indexing, code search, persistent memories, and compact context packs through a CLI and an optional MCP server.
+Agent Memory is a local-first persistent memory and code intelligence engine for AI coding agents. It gives connected agents one shared local SQLite knowledge base, so they can retrieve project context at task start and save durable learnings at task completion.
 
-> Early development: this first release establishes the local storage, incremental indexing, retrieval, and MCP foundations. Symbol and import extraction are intentionally lightweight; deeper language-aware analysis is planned.
+> Early development: the storage, incremental indexing, retrieval, and MCP foundations are available. Language-aware parsing and retrieval quality are still evolving.
+
+## Core idea: the agent owns its memory
+
+The developer should not need to run memory commands during normal work. After one-time setup, the connected agent is responsible for:
+
+- **Before work:** call `memory_begin_task` to retrieve relevant context from the automatically maintained project index.
+- **During work:** search existing memories and indexed code instead of repeatedly scanning the repository.
+- **After work:** call `memory_finish_task` to preserve durable decisions, discoveries, pitfalls, and unresolved work.
+- **When needed:** immediately save important decisions through `memory_remember`.
+
+Agent Memory does not make an agent automatically remember without integration. The agent must be connected through MCP and instructed through its native project rules. The included setup prompt performs this one-time integration.
+
+## Install through your AI agent (recommended)
+
+**Copy this short prompt and send it to your AI agent** while it is open in the project you want to connect:
+
+```text
+Set up Agent Memory for this project by following https://github.com/asimawdah/agent-memory/blob/main/docs/AGENT_SETUP_PROMPT.md
+```
+
+The setup guide includes native MCP installation commands for Claude Code, OpenAI Codex CLI, Gemini CLI, and OpenCode, plus configuration examples for Cursor and other MCP-compatible agents. The agent should choose the correct method, preserve existing settings, and add the project instructions that make memory retrieval and saving automatic.
+
+For manual MCP setup, run the matching command from the project directory:
+
+| Agent | Install command |
+|---|---|
+| Claude Code | `claude mcp add --scope project agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+| OpenAI Codex CLI | `codex mcp add agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+| Gemini CLI | `gemini mcp add agent-memory uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+| OpenCode | `opencode mcp add agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+
+For Cursor and other MCP-compatible agents, use the configuration examples in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). These commands require `uvx`; if it is not installed, use the setup guide's fallback instructions.
+
+No manual memory commands are part of the daily workflow. Some agents require a one-time restart/reload after their MCP configuration changes.
 
 ## What works today
 
-- A shared local SQLite database for multiple project roots and agents.
-- Incremental file indexing using SHA-256 content hashes.
-- SQLite FTS5 search across source chunks, extracted symbols, and saved memories.
-- Python AST extraction plus heuristic symbol/import extraction for other supported file types.
-- Basic import dependency edges when local import paths can be resolved.
-- Project-scoped and global memories.
-- Compact, JSON-serializable context packs with source paths and line ranges.
-- CLI commands, an optional MCP server over stdio, and a dependency-free polling watcher.
-- Common generated directories, environment files, and credential-like files are excluded from indexing.
+- One local SQLite database shared across connected projects and agents.
+- Incremental indexing using SHA-256 content hashes.
+- SQLite FTS5 search across source chunks, symbols, and saved memories.
+- Python AST extraction and heuristic extraction for other supported languages.
+- Basic local import dependency edges.
+- Project-scoped and explicitly global memories.
+- Compact context packs with source paths, line ranges, and approximate token budgets.
+- MCP tools for task-start retrieval, task-completion memory capture, search, recall, indexing, and status. The MCP process performs an initial index reconciliation and keeps it fresh with a background watcher; agents do not need to invoke indexing during normal work.
+- Dependency-free polling watcher for independent background index refresh.
+- Root and nested `.gitignore` filtering and common secret/generated-file exclusions.
 
 ## Requirements
 
 - Python 3.11+
-- SQLite built with FTS5 (included in most standard Python distributions)
+- SQLite built with FTS5
+- MCP extra for agent integration
+- `uvx` (recommended for running directly from GitHub)
 
-## Install
+## Manual developer installation
 
-This repository is currently in active development. Install from a local checkout:
+For contributors and developers who intentionally prefer a local checkout:
 
-~~~bash
+```bash
 git clone https://github.com/asimawdah/agent-memory.git
 cd agent-memory
-python -m pip install .
-~~~
+python -m pip install ".[mcp]"
+```
 
-For MCP integration and local development:
+Normal users should use the [AI-agent setup prompt](docs/AGENT_SETUP_PROMPT.md) instead of manually running commands.
 
-~~~bash
-python -m pip install ".[mcp,dev]"
-~~~
+## Shared database
 
-## Quick start
+The database is stored in the operating system's user data directory:
 
-Run these commands from the project you want to index:
+- Linux: `~/.local/share/agent-memory/database/agent-memory.sqlite3`
+- macOS: `~/Library/Application Support/agent-memory/database/agent-memory.sqlite3`
+- Windows: `%LOCALAPPDATA%/agent-memory/database/agent-memory.sqlite3`
 
-~~~bash
-agent-memory init
-agent-memory index
-agent-memory search "where is authentication handled"
-agent-memory context "add Google authentication" --max-tokens 2000
-agent-memory remember "AuthRepository owns the authentication persistence boundary" --category decision
-agent-memory recall "authentication persistence"
-agent-memory status
-~~~
+Override with `AGENT_MEMORY_DB` when needed. Data stays on the local machine; Agent Memory does not require a cloud service or hosted database.
 
-The same database is shared across all projects by default. Use the global scope with remember to store a device-wide convention instead of a project-specific fact:
-
-~~~bash
-agent-memory remember "Prefer small, focused pull requests" --scope global --category workflow
-~~~
-
-### Database location
-
-The database is stored in the operating system's user data directory using platformdirs:
-
-- Linux: ~/.local/share/agent-memory/database/agent-memory.sqlite3
-- macOS: ~/Library/Application Support/agent-memory/database/agent-memory.sqlite3
-- Windows: %LOCALAPPDATA%/agent-memory/database/agent-memory.sqlite3
-
-Override the location with AGENT_MEMORY_DB or the global --db option. The database is local and is not uploaded by Agent Memory.
-
-## Keep the index updated automatically
-
-Run the watcher from the project directory. It checks file metadata at the selected interval and refreshes the index when files are added, changed, or removed:
-
-~~~bash
-agent-memory watch --interval 1
-~~~
-
-The watcher uses polling rather than OS-specific file notification APIs, so it works consistently across supported platforms without an extra dependency. The initial check indexes the project; subsequent checks only invoke the incremental indexer after a metadata change is detected. Stop it with Ctrl+C.
-
-## Connect an MCP-compatible agent
-
-Install the MCP extra, then register the server in your agent's MCP configuration. Example configuration for clients that support stdio MCP servers:
-
-~~~json
-{
-  "mcpServers": {
-    "agent-memory": {
-      "command": "agent-memory",
-      "args": ["mcp", "--root", "/absolute/path/to/your/project"]
-    }
-  }
-}
-~~~
-
-The initial MCP tools are:
+## MCP tools
 
 | Tool | Purpose |
 |---|---|
-| memory_get_context | Retrieve relevant code, symbols, dependencies, and memories for a task. |
-| memory_search_code | Search indexed chunks and symbols. |
-| memory_remember | Store a project or global memory. |
-| memory_recall | Search durable memories. |
-| memory_index_project | Incrementally refresh the active project's index. |
-| memory_status | Inspect index and memory counts. |
+| `memory_begin_task` | Start a task: incrementally refresh the index and return relevant context. |
+| `memory_finish_task` | End a task: save durable summary, decisions, discoveries, pitfalls, and unresolved work. |
+| `memory_get_context` | Retrieve a compact context pack for a focused query. |
+| `memory_search_code` | Search indexed code chunks and symbols. |
+| `memory_remember` | Save a durable project or global memory. |
+| `memory_recall` | Search saved memories. |
+| `memory_index_project` | Manually request an incremental project index refresh. |
+| `memory_status` | Inspect project index and memory counts. |
 
-Each MCP server is configured with a project root, while all servers use the same local database. On first startup, the server registers and indexes its project automatically. This keeps project-specific context isolated by default and makes explicitly global memories available across projects.
-
-## How indexing works
-
-1. Walk the project while skipping common generated directories and sensitive file names.
-2. Respect root and nested .gitignore files.
-3. Hash each supported text file. Unchanged files are not reparsed.
-4. Split content into overlapping line chunks and index those chunks with FTS5.
-5. Extract Python symbols using the standard-library AST; use conservative pattern extraction for other languages.
-6. Extract imports and resolve local file relationships where possible.
-7. Remove records for deleted files and refresh the project's dependency edges.
-
-The first version supports common Python, JavaScript/TypeScript, Dart, Java/Kotlin, Go, Rust, Swift, C/C++, C#, Ruby, PHP, web, configuration, SQL, shell, and documentation file types. Language-specific parsing and graph coverage will improve incrementally.
+Each MCP server is scoped to one project root, while all servers use the same local database. Project memories stay isolated; only explicitly global memories are shared.
 
 ## Security and privacy
 
 - No cloud service, telemetry, or hosted database is required.
-- The indexer skips .env files (except example/template files), common credential file names, private-key extensions, symlinks, binary files, and generated directories.
-- The database may contain source-code excerpts and saved memories. Protect the local data directory as you would protect your source checkout.
-- Do not store credentials, access tokens, or other secrets as memories.
+- The indexer skips common environment files, credential-like filenames, private-key extensions, symlinks, binary files, and generated directories.
+- Never save credentials, access tokens, private keys, or other secrets as memories.
+- The local database can contain source excerpts and project knowledge. Protect it as you would protect your source checkout.
 
 ## Development
 
-~~~bash
+```bash
 python -m pip install -e ".[dev,mcp]"
 pytest
 ruff check src tests
-~~~
+```
 
 ## Roadmap
 
-- Stronger Tree-sitter-based parsing and language-specific import resolution.
-- File watching and incremental updates while agents are working.
-- Better graph traversal, call relationships, and change-impact analysis.
-- Retrieval evaluation (Recall@K, MRR, latency, and token-budget quality).
-- Memory lifecycle controls: provenance, freshness, deduplication, review, and superseding facts.
-- Agent setup commands for Claude Code, Codex, Cursor, and OpenCode.
-- Optional local semantic search using embeddings.
+- Tree-sitter parsing and language-aware symbol/import extraction.
+- Call/reference graph and change-impact analysis.
+- Memory provenance, confidence, freshness, deduplication, and superseding facts.
+- Retrieval evaluation and optional local semantic search.
+- Native setup/integration helpers for more coding agents.
 
 ## License
 
-MIT. See LICENSE.
+MIT. See [LICENSE](LICENSE).
