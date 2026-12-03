@@ -42,7 +42,7 @@ opencode mcp add agent-memory -- uvx --from git+https://github.com/asimawdah/age
 
 ### Cursor
 
-Add this server to `.cursor/mcp.json` in the project. Merge it into the existing `mcpServers` object; do not overwrite other servers:
+Add this server to `.cursor/mcp.json` in the project. Merge it into the existing `mcpServers` object; do not overwrite other servers. Replace the example path with the absolute path of the current project:
 
 ```json
 {
@@ -55,14 +55,12 @@ Add this server to `.cursor/mcp.json` in the project. Merge it into the existing
         "agent-memory",
         "mcp",
         "--root",
-        "${workspaceFolder}"
+        "/absolute/path/to/current/project"
       ]
     }
   }
 }
 ```
-
-If Cursor does not expand `${workspaceFolder}` in this MCP configuration, use the absolute path of the current project directory.
 
 ### Other MCP-compatible agents (Cline, Continue, Claude Desktop, etc.)
 
