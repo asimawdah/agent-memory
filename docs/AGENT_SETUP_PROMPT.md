@@ -20,7 +20,27 @@ Set up Agent Memory so that you, the AI agent, automatically use it. The develop
    - MCP entry point: `agent-memory mcp`
    - Project root: the current workspace (use the agent's supported workspace variable if available; otherwise use the absolute current project path).
    - Shared database: use Agent Memory's default per-user local database. Do not create a database inside the repository.
-3. Prefer an already-installed compatible runner such as `uvx`. If unavailable, choose the least intrusive supported installation method for this machine. Do not ask the developer to type commands. Use your own permitted setup capabilities. Do not install unrelated packages.
+3. Prefer an already-installed compatible runner such as `uvx`. The canonical stdio configuration shape is:
+
+   ```json
+   {
+     "mcpServers": {
+       "agent-memory": {
+         "command": "uvx",
+         "args": [
+           "--from",
+           "git+https://github.com/asimawdah/agent-memory.git",
+           "agent-memory",
+           "mcp",
+           "--root",
+           "/absolute/path/to/current/project"
+         ]
+       }
+     }
+   }
+   ```
+
+   Replace the project path with the actual workspace path. If `uvx` is unavailable, choose the least intrusive supported package runner for this machine. Do not ask the developer to type commands. Use your own permitted setup capabilities. Do not install unrelated packages.
 4. Edit only the correct configuration file for the detected agent. Preserve all existing MCP servers, settings, comments, and unrelated configuration. Never replace the whole config with a minimal example.
 5. Add the repository's automatic-use instructions to the agent's project instruction file:
    - Codex: `AGENTS.md`
