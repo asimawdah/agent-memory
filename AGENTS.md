@@ -4,7 +4,7 @@ This project uses Agent Memory as its persistent local memory. The memory servic
 
 ## Mandatory lifecycle
 
-1. **At the start of every task:** call MCP tool `memory_begin_task` with a concise task description. Read and apply the returned context before exploring files. It incrementally refreshes the index and retrieves relevant project memories and code.
+1. **At the start of every task:** call MCP tool `memory_begin_task` with a concise task description. Read and apply the returned context before exploring files. The MCP process maintains the project index in the background and this tool retrieves relevant project memories and code.
 2. **During the task:** use `memory_get_context`, `memory_search_code`, or `memory_recall` for targeted follow-up retrieval. Avoid repeatedly scanning the whole repository when the index can answer the question.
 3. **As soon as a durable discovery or decision is made:** save it with `memory_remember` when it should survive a context reset.
 4. **At the end of every meaningful task:** call `memory_finish_task` with a concise summary and any reusable decisions, discoveries, pitfalls, or unresolved work.
