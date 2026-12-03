@@ -25,11 +25,20 @@ Agent Memory does not make an agent automatically remember without integration. 
 Set up Agent Memory for this project by following https://github.com/asimawdah/agent-memory/blob/main/docs/AGENT_SETUP_PROMPT.md
 ```
 
-That short prompt points the agent to the full, maintained setup guide. The guide explains how to detect the current agent, configure its MCP connection, and add automatic task-start retrieval and task-end memory saving instructions.
+The setup guide includes native MCP installation commands for Claude Code, OpenAI Codex CLI, Gemini CLI, and OpenCode, plus configuration examples for Cursor and other MCP-compatible agents. The agent should choose the correct method, preserve existing settings, and add the project instructions that make memory retrieval and saving automatic.
+
+For manual MCP setup, run the matching command from the project directory:
+
+| Agent | Install command |
+|---|---|
+| Claude Code | `claude mcp add --scope project agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+| OpenAI Codex CLI | `codex mcp add agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+| Gemini CLI | `gemini mcp add agent-memory uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+| OpenCode | `opencode mcp add agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"` |
+
+For Cursor and other MCP-compatible agents, use the configuration examples in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). These commands require `uvx`; if it is not installed, use the setup guide's fallback instructions.
 
 No manual memory commands are part of the daily workflow. Some agents require a one-time restart/reload after their MCP configuration changes.
-
-For the full setup prompt and supported agent-specific instructions, see [docs/AGENT_SETUP_PROMPT.md](docs/AGENT_SETUP_PROMPT.md).
 
 ## What works today
 
@@ -49,6 +58,7 @@ For the full setup prompt and supported agent-specific instructions, see [docs/A
 - Python 3.11+
 - SQLite built with FTS5
 - MCP extra for agent integration
+- `uvx` (recommended for running directly from GitHub)
 
 ## Manual developer installation
 
