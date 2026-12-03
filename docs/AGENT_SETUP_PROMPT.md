@@ -35,7 +35,7 @@ Set up Agent Memory so that you, the AI agent, automatically use it. The develop
 
 Add concise instructions that make these behaviors mandatory:
 
-- At the beginning of every new task, call `memory_begin_task` with a concise description of the task. Read its returned context before exploring the codebase. This call incrementally refreshes the index and retrieves relevant memories and code.
+- At the beginning of every new task, call `memory_begin_task` with a concise description of the task. Read its returned context before exploring the codebase. The MCP process maintains the index in the background; this call retrieves relevant memories and code.
 - During work, use `memory_get_context`, `memory_search_code`, and `memory_recall` when additional historical or code context is needed. Do not rescan the entire repository when targeted memory retrieval is sufficient.
 - At the end of every meaningful task, call `memory_finish_task`. Save only durable information: architectural decisions, important implementation details, conventions, root causes and fixes, non-obvious pitfalls, and unresolved work.
 - Save immediately when a durable decision or important discovery is made; do not wait until the end if it may be lost.
