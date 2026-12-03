@@ -1,13 +1,15 @@
-"""MCP adapter with task-lifecycle tools for automatic agent memory."""
+"""MCP adapter with automatic project indexing and task-lifecycle tools."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 from .database import Database
 from .indexer import index_project
 from .retrieval import get_context, remember, search_code, search_memories
+from .watcher import watch_project
 
 
 def run(*, root: str | Path, db_path: str | Path) -> None:
@@ -21,15 +23,26 @@ def run(*, root: str | Path, db_path: str | Path) -> None:
     if not project_root.is_dir():
         raise NotADirectoryError(f"Project directory does not exist: {project_root}")
     database.register_project(project_root)
+
+    # Reconcile changes made while the agent was offline, then keep the index
+    # fresh while the MCP process is alive. The watcher only re-indexes after
+    # its cheap metadata snapshot changes.
+    index_project(database, project_root)
+    watcher = Thread(
+        target=watch_project,
+        args=(database, project_root),
+        kwargs={"interval": 2.0},
+        name="agent-memory-watcher",
+        daemon=True,
+    )
+    watcher.start()
+
     server = FastMCP("agent-memory")
 
     @server.tool()
     def memory_begin_task(query: str, max_tokens: int = 2500, limit: int = 10) -> dict:
-        """START EVERY coding task with this tool. Refresh the project index incrementally, then return relevant code, symbols, dependencies, and saved memories. This is the primary automatic retrieval entry point."""
-        database.register_project(project_root)
-        indexing = index_project(database, project_root).as_dict()
-        context = get_context(database, project_root, query, max_tokens=max_tokens, limit=limit)
-        return {"index": indexing, "context": context}
+        """START EVERY coding task with this tool. Return relevant code, symbols, dependencies, and saved memories from the automatically maintained project index. This is the primary task-start retrieval entry point."""
+        return get_context(database, project_root, query, max_tokens=max_tokens, limit=limit)
 
     @server.tool()
     def memory_finish_task(
@@ -39,7 +52,7 @@ def run(*, root: str | Path, db_path: str | Path) -> None:
         pitfalls: list[str] | None = None,
         unresolved: list[str] | None = None,
     ) -> dict:
-        """END EVERY meaningful coding task with this tool. Save only durable, reusable knowledge learned during the task. Include decisions, architecture discoveries, non-obvious fixes, pitfalls, and unresolved work. Do not save routine narration, temporary state, secrets, or guesses."""
+        """END EVERY meaningful coding task with this tool. Save only durable, reusable knowledge learned during the task: decisions, architecture discoveries, verified fixes, pitfalls, and unresolved work. Do not save routine narration, temporary state, secrets, or guesses."""
         groups = [
             ("progress", summary),
             ("decision", *(decisions or [])),
@@ -65,7 +78,7 @@ def run(*, root: str | Path, db_path: str | Path) -> None:
 
     @server.tool()
     def memory_get_context(query: str, max_tokens: int = 2000, limit: int = 8) -> dict:
-        """Retrieve relevant code, symbols, dependencies, and memories for a focused follow-up lookup."""
+        """Retrieve a compact context pack for a focused follow-up lookup."""
         return get_context(database, project_root, query, max_tokens=max_tokens, limit=limit)
 
     @server.tool()
@@ -91,7 +104,7 @@ def run(*, root: str | Path, db_path: str | Path) -> None:
 
     @server.tool()
     def memory_index_project() -> dict:
-        """Incrementally refresh the active project's index; unchanged files are not reprocessed."""
+        """Manually request an incremental project index refresh."""
         database.register_project(project_root)
         return index_project(database, project_root).as_dict()
 
