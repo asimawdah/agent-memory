@@ -10,7 +10,7 @@ Agent Memory is a local-first persistent memory and code intelligence engine for
 
 The developer should not need to run memory commands during normal work. After one-time setup, the connected agent is responsible for:
 
-- **Before work:** call `memory_begin_task` to refresh the project index incrementally and retrieve relevant context.
+- **Before work:** call `memory_begin_task` to retrieve relevant context from the automatically maintained project index.
 - **During work:** search existing memories and indexed code instead of repeatedly scanning the repository.
 - **After work:** call `memory_finish_task` to preserve durable decisions, discoveries, pitfalls, and unresolved work.
 - **When needed:** immediately save important decisions through `memory_remember`.
@@ -36,7 +36,7 @@ The MCP server can be launched from a compatible package runner. The recommended
 - Basic local import dependency edges.
 - Project-scoped and explicitly global memories.
 - Compact context packs with source paths, line ranges, and approximate token budgets.
-- MCP tools for task-start retrieval, task-completion memory capture, search, recall, indexing, and status.
+- MCP tools for task-start retrieval, task-completion memory capture, search, recall, indexing, and status. The MCP process performs an initial index reconciliation and keeps it fresh with a background watcher; agents do not need to invoke indexing during normal work.
 - Dependency-free polling watcher for independent background index refresh.
 - Root and nested `.gitignore` filtering and common secret/generated-file exclusions.
 
