@@ -15,6 +15,16 @@
   rediscovering the same information.
 </p>
 
+## Quick setup
+
+Copy this prompt and send it to your AI coding agent to install and configure Amom for your AI agents:
+
+```text
+Set up Amom globally for all AI agents installed on this device by following https://github.com/asimawdah/amom/blob/main/docs/AGENT_SETUP_PROMPT.md
+```
+
+The [agent setup guide](docs/AGENT_SETUP_PROMPT.md) explains how to configure supported clients at user/global scope while preserving existing settings.
+
 <p align="center">
   <a href="https://github.com/asimawdah/amom/blob/main/LICENSE">MIT License</a>
   · Python 3.11+
@@ -56,16 +66,6 @@ Amom does not make an agent remember automatically by itself. Each client must b
 - **Local by design:** no hosted database, cloud account, or telemetry is required.
 
 ## Get started
-
-### Recommended: configure your AI agents
-
-Copy this prompt and send it to your AI coding agent:
-
-```text
-Set up Amom globally for all AI agents installed on this device by following https://github.com/asimawdah/amom/blob/main/docs/AGENT_SETUP_PROMPT.md
-```
-
-The [agent setup guide](docs/AGENT_SETUP_PROMPT.md) explains how to configure supported clients at user/global scope while preserving existing settings. It also adds instructions for using Amom throughout the agent's workflow where the client supports user-level rules.
 
 Some clients require a one-time restart or reload after their MCP configuration changes.
 
