@@ -1,6 +1,6 @@
 <!-- Project identity -->
 <p align="center">
-  <img src="assets/amom_icon.png" alt="Amom project icon" width="160">
+  <img src="assets/amom_icon.webp" alt="Amom project icon" width="160">
 </p>
 
 <h1 align="center">Amom</h1>
