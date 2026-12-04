@@ -1,58 +1,199 @@
-"""MCP adapter with automatic project indexing and task-lifecycle tools."""
+"""MCP adapter with automatic project detection and task-lifecycle tools."""
 
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from pathlib import Path
-from threading import Thread
+from threading import Event, Lock, Thread
 from typing import Any
 
+import anyio
+from mcp.server.fastmcp import Context, FastMCP
+
+from .config import allow_unsafe_root, is_shared_workspace, is_unsafe_project_root
 from .database import Database
 from .indexer import index_project
-from .retrieval import get_context, remember, search_code, search_memories
+from .projects import ProjectResolver, ResolvedProject
+from .retrieval import (
+    forget_memory,
+    get_context,
+    remember,
+    search_code,
+    search_memories,
+    update_memory,
+)
 from .watcher import watch_project
 
+logger = logging.getLogger(__name__)
 
-def run(*, root: str | Path, db_path: str | Path) -> None:
-    try:
-        from mcp.server.fastmcp import FastMCP
-    except ImportError as exc:  # pragma: no cover - optional dependency
-        raise RuntimeError("Install MCP support with the 'mcp' extra.") from exc
 
-    database = Database(db_path)
+class IndexCoordinator:
+    """Serialize indexing per project and keep one watcher per project alive."""
+
+    def __init__(self, database: Database):
+        self._database = database
+        self._guard = Lock()
+        self._locks: dict[str, Lock] = {}
+        self._watchers: dict[str, Event] = {}
+
+    def _lock_for(self, root: str | Path) -> Lock:
+        key = str(Path(root).expanduser().resolve())
+        with self._guard:
+            return self._locks.setdefault(key, Lock())
+
+    def ensure_indexed(self, root: str | Path) -> dict:
+        root = Path(root).expanduser().resolve()
+        lock = self._lock_for(root)
+        with lock:
+            self._database.register_project(root)
+            return index_project(self._database, root).as_dict()
+
+    def start_watcher(
+        self,
+        root: str | Path,
+        *,
+        interval: float = 2.0,
+    ) -> bool:
+        root = Path(root).expanduser().resolve()
+        key = str(root)
+        with self._guard:
+            if key in self._watchers:
+                return False
+            stop = Event()
+            self._watchers[key] = stop
+            lock = self._locks.setdefault(key, Lock())
+
+        def on_error(exc: Exception) -> None:
+            logger.warning("Index watcher for %s failed: %s", root, exc)
+
+        def run() -> None:
+            try:
+                watch_project(
+                    self._database,
+                    root,
+                    interval=interval,
+                    stop_event=stop,
+                    on_error=on_error,
+                    index_lock=lock,
+                )
+            except Exception as exc:  # noqa: BLE001 - never crash the MCP process
+                logger.warning("Index watcher for %s stopped: %s", root, exc)
+            finally:
+                with self._guard:
+                    self._watchers.pop(key, None)
+
+        Thread(
+            target=run,
+            name=f"agent-memory-watcher-{root.name}",
+            daemon=True,
+        ).start()
+        return True
+
+    def stop(self) -> None:
+        with self._guard:
+            stops = list(self._watchers.values())
+            self._watchers.clear()
+        for stop in stops:
+            stop.set()
+
+
+@dataclass
+class ServerRuntime:
+    server: FastMCP
+    coordinator: IndexCoordinator
+
+    def close(self) -> None:
+        self.coordinator.stop()
+
+
+def _project_payload(resolved: ResolvedProject, **extra: Any) -> dict:
+    payload = resolved.as_dict()
+    payload.update(extra)
+    if resolved.shared_workspace:
+        payload["warning"] = (
+            "This MCP server resolved the shared installer workspace, not the "
+            "project you are working on. Pass project_root with the absolute "
+            "checkout path, call memory_use_project once for this session, or "
+            "run the server with --root pointing at the checkout."
+        )
+    return payload
+
+
+def build_server(
+    *,
+    database: Database,
+    root: str | Path,
+    watch: bool = True,
+    index_interval: float = 2.0,
+) -> ServerRuntime:
+    """Build an MCP server without running the transport.
+
+    Keeping construction separate from ``run`` makes the project-resolution and
+    tool behavior testable through the SDK's in-memory client/server transport.
+    """
     project_root = Path(root).expanduser().resolve()
     if not project_root.is_dir():
         raise NotADirectoryError(f"Project directory does not exist: {project_root}")
-    database.register_project(project_root)
-
-    # Reconcile changes made while the agent was offline, then keep the index
-    # fresh while the MCP process is alive. The watcher only re-indexes after
-    # its cheap metadata snapshot changes.
-    index_project(database, project_root)
-    watcher = Thread(
-        target=watch_project,
-        args=(database, project_root),
-        kwargs={"interval": 2.0},
-        name="agent-memory-watcher",
-        daemon=True,
+    if is_unsafe_project_root(project_root) and not allow_unsafe_root():
+        raise ValueError(
+            "Refusing to run the MCP server against a home directory or "
+            "filesystem root. Point --root at a project checkout, or omit "
+            "--root to detect the client's workspace automatically."
+        )
+    resolver = ProjectResolver(database, project_root)
+    coordinator = IndexCoordinator(database)
+    server = FastMCP(
+        "agent-memory",
+        instructions=(
+            "Local project memory. Call memory_begin_task at the start of every "
+            "coding task and memory_finish_task at the end of every meaningful "
+            "task. If a tool reports the shared workspace or the wrong project, "
+            "call memory_use_project with the absolute checkout path once, then "
+            "continue. Never save secrets, credentials, personal data, or "
+            "transient narration."
+        ),
     )
-    watcher.start()
 
-    server = FastMCP("agent-memory")
+    async def resolve(
+        project_root_arg: str | None, ctx: Context | None
+    ) -> ResolvedProject:
+        resolved = await resolver.resolve(project_root_arg, ctx)
+        if watch:
+            coordinator.start_watcher(resolved.root, interval=index_interval)
+        return resolved
+
+    def ensure_index(resolved: ResolvedProject) -> None:
+        coordinator.ensure_indexed(resolved.root)
 
     @server.tool()
-    def memory_begin_task(query: str, max_tokens: int = 2500, limit: int = 10) -> dict:
-        """START EVERY coding task with this tool. Return relevant code, symbols, dependencies, and saved memories from the automatically maintained project index. This is the primary task-start retrieval entry point."""
-        return get_context(database, project_root, query, max_tokens=max_tokens, limit=limit)
+    async def memory_begin_task(
+        query: str,
+        ctx: Context | None = None,
+        max_tokens: int = 2500,
+        limit: int = 10,
+        project_root: str | None = None,
+    ) -> dict:
+        """START EVERY coding task with this tool. Detect the active project (from project_root, the MCP client's workspace roots, or the configured root), refresh its index incrementally, and return relevant code, symbols, dependencies, and saved memories. Pass project_root when the project cannot be detected automatically."""
+        resolved = await resolve(project_root, ctx)
+        await anyio.to_thread.run_sync(ensure_index, resolved)
+        context = get_context(
+            database, resolved.root, query, max_tokens=max_tokens, limit=limit
+        )
+        return _project_payload(resolved, **context)
 
     @server.tool()
-    def memory_finish_task(
+    async def memory_finish_task(
         summary: str,
+        ctx: Context | None = None,
         decisions: list[str] | None = None,
         discoveries: list[str] | None = None,
         pitfalls: list[str] | None = None,
         unresolved: list[str] | None = None,
+        project_root: str | None = None,
     ) -> dict:
         """END EVERY meaningful coding task with this tool. Save only durable, reusable knowledge learned during the task: decisions, architecture discoveries, verified fixes, pitfalls, and unresolved work. Do not save routine narration, temporary state, secrets, or guesses."""
+        resolved = await resolve(project_root, ctx)
         groups = [
             ("progress", summary),
             ("decision", *(decisions or [])),
@@ -61,76 +202,185 @@ def run(*, root: str | Path, db_path: str | Path) -> None:
             ("unresolved", *(unresolved or [])),
         ]
         saved: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for category, *items in groups:
             for item in items:
                 value = item.strip()
-                if value:
-                    saved.append(
-                        remember(
-                            database,
-                            value,
-                            root=project_root,
-                            category=category,
-                            source="mcp-agent",
-                        )
+                if not value or value in seen:
+                    continue
+                seen.add(value)
+                saved.append(
+                    remember(
+                        database,
+                        value,
+                        root=resolved.root,
+                        category=category,
+                        source="mcp-agent",
                     )
-        return {"saved": saved, "count": len(saved), "project": project_root.name}
-
-    @server.tool()
-    def memory_get_context(query: str, max_tokens: int = 2000, limit: int = 8) -> dict:
-        """Retrieve a compact context pack for a focused follow-up lookup."""
-        return get_context(database, project_root, query, max_tokens=max_tokens, limit=limit)
-
-    @server.tool()
-    def memory_search_code(query: str, limit: int = 8) -> dict:
-        """Search indexed source chunks and symbols in the active project."""
-        return search_code(database, project_root, query, limit)
-
-    @server.tool()
-    def memory_remember(content: str, category: str = "note", global_scope: bool = False) -> dict:
-        """Save a durable decision, convention, pitfall, or useful project fact. Never save secrets or transient narration."""
-        return remember(
-            database,
-            content,
-            root=None if global_scope else project_root,
-            category=category,
-            source="mcp-agent",
+                )
+        return _project_payload(
+            resolved,
+            saved=saved,
+            count=len(saved),
         )
 
     @server.tool()
-    def memory_recall(query: str, limit: int = 8) -> list[dict]:
-        """Find previous decisions, lessons, and other saved memories."""
-        return search_memories(database, query, project_root, limit)
+    async def memory_get_context(
+        query: str,
+        ctx: Context | None = None,
+        max_tokens: int = 2000,
+        limit: int = 8,
+        project_root: str | None = None,
+    ) -> dict:
+        """Retrieve a compact context pack for a focused follow-up lookup."""
+        resolved = await resolve(project_root, ctx)
+        await anyio.to_thread.run_sync(ensure_index, resolved)
+        context = get_context(
+            database, resolved.root, query, max_tokens=max_tokens, limit=limit
+        )
+        return _project_payload(resolved, **context)
 
     @server.tool()
-    def memory_index_project() -> dict:
+    async def memory_search_code(
+        query: str,
+        ctx: Context | None = None,
+        limit: int = 8,
+        project_root: str | None = None,
+    ) -> dict:
+        """Search indexed source chunks and symbols in the active project."""
+        resolved = await resolve(project_root, ctx)
+        await anyio.to_thread.run_sync(ensure_index, resolved)
+        return _project_payload(
+            resolved, **search_code(database, resolved.root, query, limit)
+        )
+
+    @server.tool()
+    async def memory_remember(
+        content: str,
+        ctx: Context | None = None,
+        category: str = "note",
+        global_scope: bool = False,
+        project_root: str | None = None,
+    ) -> dict:
+        """Save a durable decision, convention, pitfall, or useful project fact. Never save secrets or transient narration."""
+        resolved = await resolve(project_root, ctx)
+        memory = remember(
+            database,
+            content,
+            root=None if global_scope else resolved.root,
+            category=category,
+            source="mcp-agent",
+        )
+        return _project_payload(resolved, memory=memory, global_scope=global_scope)
+
+    @server.tool()
+    async def memory_update(
+        memory_id: int,
+        content: str,
+        ctx: Context | None = None,
+        category: str = "note",
+        global_scope: bool = False,
+        project_root: str | None = None,
+    ) -> dict:
+        """Correct an existing memory in place, keeping its id. Use global_scope=true only for a global memory."""
+        resolved = await resolve(project_root, ctx)
+        memory = update_memory(
+            database,
+            memory_id,
+            content,
+            root=None if global_scope else resolved.root,
+            category=category,
+            global_scope=global_scope,
+        )
+        return _project_payload(resolved, memory=memory)
+
+    @server.tool()
+    async def memory_forget(
+        memory_id: int,
+        ctx: Context | None = None,
+        global_scope: bool = False,
+        project_root: str | None = None,
+    ) -> dict:
+        """Delete a wrong or obsolete memory. Project memories require the active project; pass global_scope=true for a global memory."""
+        resolved = await resolve(project_root, ctx)
+        result = forget_memory(
+            database,
+            memory_id,
+            root=None if global_scope else resolved.root,
+            global_only=global_scope,
+        )
+        return _project_payload(resolved, **result)
+
+    @server.tool()
+    async def memory_use_project(
+        project_root: str,
+        ctx: Context | None = None,
+    ) -> dict:
+        """Pin this MCP session to a project checkout and register/index it. Use this once when memory_begin_task reports the shared workspace instead of your current project."""
+        resolved = await resolver.resolve(project_root, ctx)
+        await anyio.to_thread.run_sync(ensure_index, resolved)
+        return _project_payload(resolved, registered=True)
+
+    @server.tool()
+    def memory_projects() -> dict:
+        """List every project registered in the shared local database."""
+        projects = database.list_projects()
+        return {"projects": projects, "count": len(projects)}
+
+    @server.tool()
+    async def memory_recall(
+        query: str,
+        ctx: Context | None = None,
+        limit: int = 8,
+        project_root: str | None = None,
+    ) -> dict:
+        """Find previous decisions, lessons, and other saved memories in the active project."""
+        resolved = await resolve(project_root, ctx)
+        memories = search_memories(database, query, resolved.root, limit)
+        return _project_payload(resolved, memories=memories, count=len(memories))
+
+    @server.tool()
+    async def memory_index_project(
+        ctx: Context | None = None,
+        project_root: str | None = None,
+    ) -> dict:
         """Manually request an incremental project index refresh."""
-        database.register_project(project_root)
-        return index_project(database, project_root).as_dict()
+        resolved = await resolve(project_root, ctx)
+        result = await anyio.to_thread.run_sync(coordinator.ensure_indexed, resolved.root)
+        return _project_payload(resolved, **result)
 
     @server.tool()
-    def memory_status() -> dict:
-        """Return index counts and the active project's last indexing time."""
-        project = database.get_project(project_root)
+    async def memory_status(
+        ctx: Context | None = None,
+        project_root: str | None = None,
+    ) -> dict:
+        """Return index counts, memory counts, and the active project's last indexing time."""
+        resolved = await resolve(project_root, ctx)
+        project = database.get_project(resolved.root)
         if not project:
-            return {"registered": False, "root": str(project_root)}
-        with database.connect() as connection:
-            counts = {
-                "files": connection.execute(
-                    "SELECT COUNT(*) FROM files WHERE project_id=?", (project["id"],)
-                ).fetchone()[0],
-                "symbols": connection.execute(
-                    "SELECT COUNT(*) FROM symbols s JOIN files f ON f.id=s.file_id WHERE f.project_id=?",
-                    (project["id"],),
-                ).fetchone()[0],
-                "memories": connection.execute(
-                    "SELECT COUNT(*) FROM memories WHERE project_id=? OR project_id IS NULL",
-                    (project["id"],),
-                ).fetchone()[0],
-                "dependencies": connection.execute(
-                    "SELECT COUNT(*) FROM relations WHERE project_id=?", (project["id"],)
-                ).fetchone()[0],
-            }
-        return {"registered": True, "project": project, "counts": counts}
+            return _project_payload(
+                resolved, registered=False, root=str(resolved.root)
+            )
+        counts = database.project_counts(project["id"])
+        return _project_payload(
+            resolved,
+            registered=True,
+            status={"project": project, "counts": counts},
+            counts=counts,
+        )
 
-    server.run(transport="stdio")
+    return ServerRuntime(server=server, coordinator=coordinator)
+
+
+def run(*, root: str | Path, db_path: str | Path) -> None:
+    database = Database(db_path)
+    project_root = Path(root).expanduser().resolve()
+    if not project_root.is_dir():
+        raise NotADirectoryError(f"Project directory does not exist: {project_root}")
+    runtime = build_server(database=database, root=project_root)
+    if not is_shared_workspace(project_root) and not is_unsafe_project_root(project_root):
+        runtime.coordinator.start_watcher(project_root)
+    try:
+        runtime.server.run(transport="stdio")
+    finally:
+        runtime.close()

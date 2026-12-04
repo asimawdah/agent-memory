@@ -130,7 +130,7 @@ def test_context_reports_truncation_when_results_are_dropped(tmp_path: Path):
 
 
 def test_watcher_detects_file_changes_and_deletions(tmp_path: Path):
-    from agent_memory.watcher import project_snapshot, refresh_if_changed
+    from agent_memory.watcher import refresh_if_changed
 
     root = make_project(tmp_path)
     database = Database(tmp_path / "memory.sqlite3")
