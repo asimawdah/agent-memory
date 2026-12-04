@@ -6,6 +6,7 @@ import ast
 import hashlib
 import os
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,11 +16,13 @@ from .config import (
     DEFAULT_CHUNK_LINES,
     DEFAULT_CHUNK_OVERLAP,
     DEFAULT_MAX_FILE_BYTES,
+    DEFAULT_MAX_FILES,
     IGNORED_DIRECTORIES,
     IGNORED_FILE_NAMES,
     IGNORED_SUFFIXES,
 )
 from .database import Database
+from .locks import project_index_lock
 
 SPECIAL_FILE_LANGUAGES = {
     "dockerfile": "dockerfile", "makefile": "makefile", "justfile": "makefile",
@@ -60,19 +63,31 @@ _IMPORT_PATTERNS = [
 @dataclass
 class IndexResult:
     project: str
+    project_root: str = ""
     scanned: int = 0
     indexed: int = 0
+    added: int = 0
+    updated: int = 0
     unchanged: int = 0
     deleted: int = 0
     skipped: int = 0
     symbols: int = 0
+    truncated: bool = False
     duration_seconds: float = 0.0
 
     def as_dict(self) -> dict:
         return self.__dict__.copy()
 
 
-def _chunks(text: str, size: int = DEFAULT_CHUNK_LINES, overlap: int = DEFAULT_CHUNK_OVERLAP):
+def _chunks(
+    text: str,
+    size: int = DEFAULT_CHUNK_LINES,
+    overlap: int = DEFAULT_CHUNK_OVERLAP,
+):
+    if size <= 0:
+        raise ValueError("Chunk size must be positive.")
+    if overlap < 0 or overlap >= size:
+        raise ValueError("Chunk overlap must be non-negative and smaller than size.")
     lines = text.splitlines()
     if not lines:
         return [(1, 1, "")]
@@ -92,14 +107,18 @@ def _python_symbols(text: str) -> list[dict]:
         return []
 
     found: list[dict] = []
+    lines = text.splitlines()
 
     def visit(nodes, prefix: str = "") -> None:
         for node in nodes:
             if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
                 kind = "class" if isinstance(node, ast.ClassDef) else "function"
                 qualified = f"{prefix}.{node.name}" if prefix else node.name
-                lines = text.splitlines()
-                signature = lines[node.lineno - 1].strip() if node.lineno <= len(lines) else node.name
+                signature = (
+                    lines[node.lineno - 1].strip()
+                    if node.lineno <= len(lines)
+                    else node.name
+                )
                 found.append({
                     "name": node.name, "qualified_name": qualified, "kind": kind,
                     "start_line": node.lineno, "end_line": getattr(node, "end_lineno", node.lineno),
@@ -139,12 +158,17 @@ def _extract_imports(text: str, language: str) -> list[tuple[str, int]]:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     result.extend((alias.name, node.lineno) for alias in node.names)
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    result.append((node.module, node.lineno))
+                elif isinstance(node, ast.ImportFrom):
+                    module = "." * node.level + (node.module or "")
+                    if module:
+                        result.append((module, node.lineno))
             return result
     result = []
     for pattern in _IMPORT_PATTERNS:
-        result.extend((match.group(1), text.count("\n", 0, match.start()) + 1) for match in pattern.finditer(text))
+        result.extend(
+            (match.group(1), text.count("\n", 0, match.start()) + 1)
+            for match in pattern.finditer(text)
+        )
     return list(dict.fromkeys(result))
 
 
@@ -153,7 +177,7 @@ def _ignored(relative: str, specs: list[tuple[str, GitIgnoreSpec]]) -> bool:
     if any(part in IGNORED_DIRECTORIES for part in parts[:-1]):
         return True
     name = Path(relative).name.lower()
-    if name in IGNORED_FILE_NAMES or Path(name).suffix in IGNORED_SUFFIXES:
+    if name in IGNORED_FILE_NAMES or Path(name).suffix.lower() in IGNORED_SUFFIXES:
         return True
     if name.startswith(".env") and name not in {".env.example", ".env.sample", ".env.template"}:
         return True
@@ -183,7 +207,10 @@ def _iter_project_files(root: Path, max_file_bytes: int):
             for ignore_base, spec in ignore_specs.items()
             if not ignore_base or base == ignore_base or base.startswith(ignore_base + "/")
         ]
-        dirs[:] = [d for d in dirs if d not in IGNORED_DIRECTORIES and not (current_path / d).is_symlink()]
+        dirs[:] = [
+            d for d in dirs
+            if d not in IGNORED_DIRECTORIES and not (current_path / d).is_symlink()
+        ]
         for filename in filenames:
             file_path = current_path / filename
             if file_path.is_symlink():
@@ -214,16 +241,29 @@ def _resolve_import(import_path: str, source_path: str, file_lookup: dict[str, i
         return None
     candidates: list[str] = []
     if raw.startswith("."):
-        base = Path(source_path).parent / raw
-        candidates.append(base.as_posix())
+        # Python relative imports: one dot is the current package; each extra
+        # dot walks one package up. JavaScript relative imports also start with
+        # a dot, so treat a bare "." or ".." the same way.
+        level = len(raw) - len(raw.lstrip("."))
+        rest = raw[level:]
+        base = Path(source_path).parent
+        for _ in range(max(0, level - 1)):
+            base = base.parent
+        candidates.append((base / rest).as_posix() if rest else base.as_posix())
     else:
-        candidates.extend([raw.replace(".", "/"), raw.replace(".", "/").lstrip("/")])
+        candidates.append(raw)
+        if "." in raw:
+            candidates.append(raw.replace(".", "/"))
     expanded: list[str] = []
     for candidate in candidates:
         candidate = candidate.removeprefix("./").rstrip("/")
         expanded.append(candidate)
         for ext in LANGUAGES:
-            expanded.extend([candidate + ext, candidate + "/index" + ext, candidate + "/__init__" + ext])
+            expanded.extend([
+                candidate + ext,
+                candidate + "/index" + ext,
+                candidate + "/__init__" + ext,
+            ])
     for candidate in expanded:
         if candidate in file_lookup:
             return candidate
@@ -240,13 +280,32 @@ def index_project(
     root: str | Path,
     *,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_files: int = DEFAULT_MAX_FILES,
 ) -> IndexResult:
-    import time
+    """Index a project while holding the shared cross-process project lock."""
+    with project_index_lock(database.path, root):
+        return _index_project(
+            database,
+            root,
+            max_file_bytes=max_file_bytes,
+            max_files=max_files,
+        )
 
+
+def _index_project(
+    database: Database,
+    root: str | Path,
+    *,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_files: int = DEFAULT_MAX_FILES,
+) -> IndexResult:
     started = time.perf_counter()
     project_root = Path(root).expanduser().resolve()
     project = database.get_project(project_root) or database.register_project(project_root)
-    result = IndexResult(project=project["name"])
+    result = IndexResult(
+        project=project["name"],
+        project_root=project["root"],
+    )
     with database.connect() as connection:
         known = {
             row["path"]: dict(row)
@@ -257,8 +316,21 @@ def index_project(
         }
         seen: set[str] = set()
         for file_path, relative, language, stat in _iter_project_files(project_root, max_file_bytes):
+            if result.scanned >= max_files:
+                result.truncated = True
+                break
             result.scanned += 1
             seen.add(relative)
+            previous = known.get(relative)
+            if (
+                previous
+                and previous["size"] == stat.st_size
+                and previous["mtime_ns"] == stat.st_mtime_ns
+            ):
+                # The watcher already uses this cheap metadata check. Reusing it
+                # here keeps task-start retrieval fast on large repositories.
+                result.unchanged += 1
+                continue
             try:
                 raw = file_path.read_bytes()
                 if b"\x00" in raw:
@@ -269,25 +341,48 @@ def index_project(
                 result.skipped += 1
                 continue
             digest = hashlib.sha256(raw).hexdigest()
-            previous = known.get(relative)
             if previous and previous["sha256"] == digest:
+                # Metadata changed but content did not. Refresh the stored
+                # metadata so the next scan can take the fast path.
+                connection.execute(
+                    """UPDATE files
+                       SET language=?, size=?, mtime_ns=?, indexed_at=CURRENT_TIMESTAMP
+                       WHERE id=?""",
+                    (language, stat.st_size, stat.st_mtime_ns, previous["id"]),
+                )
                 result.unchanged += 1
                 continue
             if previous:
                 file_id = previous["id"]
-                old_chunk_ids = [row[0] for row in connection.execute("SELECT id FROM chunks WHERE file_id=?", (file_id,))]
-                old_symbol_ids = [row[0] for row in connection.execute("SELECT id FROM symbols WHERE file_id=?", (file_id,))]
-                connection.executemany("DELETE FROM chunk_fts WHERE rowid=?", [(item,) for item in old_chunk_ids])
-                connection.executemany("DELETE FROM symbol_fts WHERE rowid=?", [(item,) for item in old_symbol_ids])
+                old_chunk_ids = [
+                    row[0] for row in connection.execute(
+                        "SELECT id FROM chunks WHERE file_id=?", (file_id,)
+                    )
+                ]
+                old_symbol_ids = [
+                    row[0] for row in connection.execute(
+                        "SELECT id FROM symbols WHERE file_id=?", (file_id,)
+                    )
+                ]
+                connection.executemany(
+                    "DELETE FROM chunk_fts WHERE rowid=?", [(item,) for item in old_chunk_ids]
+                )
+                connection.executemany(
+                    "DELETE FROM symbol_fts WHERE rowid=?", [(item,) for item in old_symbol_ids]
+                )
                 connection.execute("DELETE FROM chunks WHERE file_id=?", (file_id,))
                 connection.execute("DELETE FROM symbols WHERE file_id=?", (file_id,))
                 connection.execute("DELETE FROM imports WHERE file_id=?", (file_id,))
-                connection.execute("DELETE FROM relations WHERE source_file_id=? OR target_file_id=?", (file_id, file_id))
                 connection.execute(
-                    """UPDATE files SET language=?, sha256=?, size=?, mtime_ns=?, indexed_at=CURRENT_TIMESTAMP
-                       WHERE id=?""",
+                    "DELETE FROM relations WHERE source_file_id=? OR target_file_id=?",
+                    (file_id, file_id),
+                )
+                connection.execute(
+                    """UPDATE files SET language=?, sha256=?, size=?, mtime_ns=?,
+                       indexed_at=CURRENT_TIMESTAMP WHERE id=?""",
                     (language, digest, stat.st_size, stat.st_mtime_ns, file_id),
                 )
+                result.updated += 1
             else:
                 cursor = connection.execute(
                     """INSERT INTO files(project_id,path,language,sha256,size,mtime_ns)
@@ -295,6 +390,7 @@ def index_project(
                     (project["id"], relative, language, digest, stat.st_size, stat.st_mtime_ns),
                 )
                 file_id = cursor.lastrowid
+                result.added += 1
             for start_line, end_line, content in _chunks(text):
                 cursor = connection.execute(
                     "INSERT INTO chunks(file_id,start_line,end_line,content) VALUES(?,?,?,?)",
@@ -326,20 +422,37 @@ def index_project(
             result.indexed += 1
             result.symbols += len(symbols)
 
-        deleted_paths = set(known) - seen
-        for relative in deleted_paths:
-            file_id = known[relative]["id"]
-            chunk_ids = [row[0] for row in connection.execute("SELECT id FROM chunks WHERE file_id=?", (file_id,))]
-            symbol_ids = [row[0] for row in connection.execute("SELECT id FROM symbols WHERE file_id=?", (file_id,))]
-            connection.executemany("DELETE FROM chunk_fts WHERE rowid=?", [(item,) for item in chunk_ids])
-            connection.executemany("DELETE FROM symbol_fts WHERE rowid=?", [(item,) for item in symbol_ids])
-            connection.execute("DELETE FROM files WHERE id=?", (file_id,))
-            result.deleted += 1
+        # When the file limit stops the scan, the unseen files are not proven
+        # deleted. Skipping deletion avoids wiping a large project's index.
+        if not result.truncated:
+            deleted_paths = set(known) - seen
+            for relative in deleted_paths:
+                file_id = known[relative]["id"]
+                chunk_ids = [
+                    row[0] for row in connection.execute(
+                        "SELECT id FROM chunks WHERE file_id=?", (file_id,)
+                    )
+                ]
+                symbol_ids = [
+                    row[0] for row in connection.execute(
+                        "SELECT id FROM symbols WHERE file_id=?", (file_id,)
+                    )
+                ]
+                connection.executemany(
+                    "DELETE FROM chunk_fts WHERE rowid=?", [(item,) for item in chunk_ids]
+                )
+                connection.executemany(
+                    "DELETE FROM symbol_fts WHERE rowid=?", [(item,) for item in symbol_ids]
+                )
+                connection.execute("DELETE FROM files WHERE id=?", (file_id,))
+                result.deleted += 1
 
         connection.execute("DELETE FROM relations WHERE project_id=?", (project["id"],))
         file_lookup = {
             row["path"]: row["id"]
-            for row in connection.execute("SELECT id,path FROM files WHERE project_id=?", (project["id"],))
+            for row in connection.execute(
+                "SELECT id,path FROM files WHERE project_id=?", (project["id"],)
+            )
         }
         for row in connection.execute(
             """SELECT i.file_id, i.import_path, i.line, f.path
