@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_memory.database import SCHEMA_VERSION, Database
+from amom.database import SCHEMA_VERSION, Database
 
 
 def test_new_database_uses_current_schema_version(database: Database):
@@ -110,7 +110,7 @@ def test_list_projects_reports_counts(database: Database, project_root: Path):
     other.mkdir()
     database.register_project(project_root)
     database.register_project(other, "Other")
-    from agent_memory.retrieval import remember
+    from amom.retrieval import remember
 
     remember(database, "project memory", root=project_root)
     remember(database, "global memory", category="global")
@@ -122,7 +122,7 @@ def test_list_projects_reports_counts(database: Database, project_root: Path):
 
 
 def test_memory_update_and_delete_keep_fts_in_sync(database: Database, project_root: Path):
-    from agent_memory.retrieval import remember, search_memories
+    from amom.retrieval import remember, search_memories
 
     memory = remember(database, "old authentication convention", root=project_root)
     assert search_memories(database, "authentication", project_root)[0]["id"] == memory["id"]
@@ -146,7 +146,7 @@ def test_memory_update_and_delete_keep_fts_in_sync(database: Database, project_r
 def test_project_counts_separate_project_and_global_memories(
     database: Database, project_root: Path
 ):
-    from agent_memory.retrieval import remember
+    from amom.retrieval import remember
 
     project = database.register_project(project_root)
     remember(database, "project note", root=project_root)

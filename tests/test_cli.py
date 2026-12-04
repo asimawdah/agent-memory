@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_memory.cli import main
+from amom.cli import main
 
 
 def invoke(args: list[str], capsys):

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_memory.database import Database
+from amom.database import Database
 
 
 @pytest.fixture

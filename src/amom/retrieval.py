@@ -257,7 +257,7 @@ def get_context(
 ) -> dict:
     project = database.get_project(root)
     if not project:
-        raise ValueError(f"Project is not registered. Run 'agent-memory init' in: {root}")
+        raise ValueError(f"Project is not registered. Run 'amom init' in: {root}")
     results = search_code(database, root, query, limit)
     memories = search_memories(database, query, root, limit=limit)
 

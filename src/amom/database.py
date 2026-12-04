@@ -217,7 +217,7 @@ class Database:
             raise ValueError(
                 "Refusing to register a home directory or filesystem root as a "
                 "project. Point --root at the project checkout. Set "
-                "AGENT_MEMORY_ALLOW_UNSAFE_ROOT=1 only if this is intentional."
+                "AMOM_ALLOW_UNSAFE_ROOT=1 only if this is intentional."
             )
         return project_root
 

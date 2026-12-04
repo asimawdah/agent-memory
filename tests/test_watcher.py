@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 
-from agent_memory.watcher import refresh_if_changed, watch_project
+from amom.watcher import refresh_if_changed, watch_project
 
 
 def test_watcher_rejects_invalid_intervals_and_missing_roots(database, project_root: Path):
@@ -28,7 +28,7 @@ def test_refresh_if_changed_returns_none_when_metadata_is_unchanged(
 def test_watcher_survives_transient_errors(
     database, project_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from agent_memory import watcher
+    from amom import watcher
 
     calls = 0
     errors: list[Exception] = []
@@ -63,7 +63,7 @@ def test_watcher_survives_transient_errors(
 def test_watcher_raises_when_no_error_handler_is_configured(
     database, project_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from agent_memory import watcher
+    from amom import watcher
 
     def failing_refresh(*_args, **_kwargs):
         raise RuntimeError("fatal")

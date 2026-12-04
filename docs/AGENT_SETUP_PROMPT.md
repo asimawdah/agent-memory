@@ -1,43 +1,43 @@
-# Agent Memory — one-time setup prompt
+# Amom — one-time setup prompt
 
 Give this entire prompt to your AI coding agent from the project you want to connect.
 
 ---
 
-You are setting up **Agent Memory**, a local-first persistent memory service for AI coding agents.
+You are setting up **Amom**, a local-first persistent memory service for AI coding agents.
 
-Repository: https://github.com/asimawdah/agent-memory
+Repository: https://github.com/asimawdah/amom
 
 ## Goal
 
-Set up Agent Memory so that you, the AI agent, automatically use it. The developer must not need to run memory commands, maintain memory files, or manually ask you to remember things.
+Set up Amom so that you, the AI agent, automatically use it. The developer must not need to run memory commands, maintain memory files, or manually ask you to remember things.
 
 ## Supported agent installation methods
 
-Use the native MCP setup method for the agent that is currently running. These commands are intended to be run by the agent in the current project directory. They use `uvx` to install/run Agent Memory directly from GitHub; no global package installation is required.
+Use the native MCP setup method for the agent that is currently running. These commands are intended to be run by the agent in the current project directory. They use `uvx` to install/run Amom directly from GitHub; no global package installation is required.
 
 ### Claude Code
 
 ```bash
-claude mcp add --scope project agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"
+claude mcp add --scope project amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
 ```
 
 ### OpenAI Codex CLI
 
 ```bash
-codex mcp add agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"
+codex mcp add amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
 ```
 
 ### Gemini CLI
 
 ```bash
-gemini mcp add agent-memory uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"
+gemini mcp add amom uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
 ```
 
 ### OpenCode
 
 ```bash
-opencode mcp add agent-memory -- uvx --from git+https://github.com/asimawdah/agent-memory.git agent-memory mcp --root "$PWD"
+opencode mcp add amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
 ```
 
 ### Cursor
@@ -47,12 +47,12 @@ Add this server to `.cursor/mcp.json` in the project. Merge it into the existing
 ```json
 {
   "mcpServers": {
-    "agent-memory": {
+    "amom": {
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/asimawdah/agent-memory.git",
-        "agent-memory",
+        "git+https://github.com/asimawdah/amom.git",
+        "amom",
         "mcp",
         "--root",
         "/absolute/path/to/current/project"
@@ -71,8 +71,8 @@ Use the agent's native MCP settings and add the equivalent stdio server entry:
   "command": "uvx",
   "args": [
     "--from",
-    "git+https://github.com/asimawdah/agent-memory.git",
-    "agent-memory",
+    "git+https://github.com/asimawdah/amom.git",
+    "amom",
     "mcp",
     "--root",
     "/absolute/path/to/current/project"
@@ -86,12 +86,12 @@ Do not assume every agent supports the same config file or variable syntax. Insp
 
 1. Detect the current agent and inspect its supported MCP configuration format, the current project root, and the machine's available Python environment/package runner.
 2. Prefer `uvx`. If it is unavailable, choose the least intrusive supported runner for this machine. Do not ask the developer to type commands. Use your own permitted setup capabilities. Do not install unrelated packages.
-3. Use a project-scoped MCP connection (`--root "$PWD"` or the absolute project path) so the server indexes and remembers the current workspace. The shared database should use Agent Memory's default per-user local location; do not create a database inside the repository. If the agent supports only one global MCP server, do not hard-code a catch-all workspace root: omit `--root` so the server can follow the client's workspace roots, and verify project detection as described below.
+3. Use a project-scoped MCP connection (`--root "$PWD"` or the absolute project path) so the server indexes and remembers the current workspace. The shared database should use Amom's default per-user local location; do not create a database inside the repository. If the agent supports only one global MCP server, do not hard-code a catch-all workspace root: omit `--root` so the server can follow the client's workspace roots, and verify project detection as described below.
 4. Edit only the correct configuration file for the detected agent. Preserve all existing MCP servers, settings, comments, and unrelated configuration. Never replace the whole config with a minimal example.
 5. Add the repository's automatic-use instructions to the agent's project instruction file:
    - Codex: `AGENTS.md`
    - Claude Code: `CLAUDE.md` or the supported project rules mechanism
-   - Cursor: `.cursor/rules/agent-memory.mdc`
+   - Cursor: `.cursor/rules/amom.mdc`
    - OpenCode: `AGENTS.md` or its supported project instructions
    - Gemini CLI: `GEMINI.md`
    - Other agents: use their native persistent project-instructions mechanism.
@@ -119,7 +119,7 @@ Add concise instructions that make these behaviors mandatory:
 
 - Do not expose the database path or memory contents in public output unless asked.
 - Do not add secrets to configuration.
-- Do not alter application source code just to install Agent Memory.
+- Do not alter application source code just to install Amom.
 - Verify the MCP configuration is valid using the agent's supported mechanism (for example, list configured MCP servers or inspect the agent's MCP status). If a restart/reload is required, tell the developer that the one-time reload is needed.
 - Finish by reporting the exact files changed and whether the MCP connection is active. Distinguish configured from verified.
 

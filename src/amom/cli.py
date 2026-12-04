@@ -1,4 +1,4 @@
-"""Command-line interface for the local Agent Memory engine."""
+"""Command-line interface for the local Amom engine."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _root(args) -> Path:
 
 def _handle_init(args) -> int:
     project = _database(args).register_project(_root(args), args.name)
-    _json({"registered": True, "project": project, "next": "agent-memory index"})
+    _json({"registered": True, "project": project, "next": "amom index"})
     return 0
 
 
@@ -185,7 +185,7 @@ def _handle_mcp(args) -> int:
         if exc.name != "mcp":
             raise
         print(
-            "MCP support is optional. Install it with: pip install 'agent-memory[mcp]'",
+            "MCP support is optional. Install it with: pip install 'amom[mcp]'",
             file=sys.stderr,
         )
         return 2
@@ -207,7 +207,7 @@ def _handle_mcp(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="agent-memory",
+        prog="amom",
         description="Local-first project memory and code intelligence shared by AI agents.",
     )
     parser.add_argument(
@@ -215,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--db",
-        help="Override the shared SQLite database path (or set AGENT_MEMORY_DB).",
+        help="Override the shared SQLite database path (or set AMOM_DB).",
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(

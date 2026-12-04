@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_memory.database import Database
-from agent_memory.indexer import _chunks, index_project
-from agent_memory.locks import project_index_lock, project_lock_path
+from amom.database import Database
+from amom.indexer import _chunks, index_project
+from amom.locks import project_index_lock, project_lock_path
 
 
 def make_project(tmp_path: Path) -> Path:
