@@ -1,146 +1,198 @@
-# Amom
+<!-- Project identity -->
+<p align="center">
+  <img src="assets/amom_icon.png" alt="Amom project icon" width="160">
+</p>
 
-**One local brain. Every AI agent. Every project.**
+<h1 align="center">Amom</h1>
 
-Amom is a local-first persistent memory and code intelligence engine for AI coding agents. It gives connected agents one shared local SQLite knowledge base, so they can retrieve project context at task start and save durable learnings at task completion.
+<p align="center">
+  <strong>One local brain. Every AI agent. Every project.</strong>
+</p>
 
-> Early development: the storage, incremental indexing, retrieval, and MCP foundations are available. Language-aware parsing and retrieval quality are still evolving.
+<p align="center">
+  A local-first memory and code intelligence layer that helps AI coding agents
+  share project context, remember important decisions, and avoid repeatedly
+  rediscovering the same information.
+</p>
 
-## Core idea: the agent owns its memory
+<p align="center">
+  <a href="https://github.com/asimawdah/amom/blob/main/LICENSE">MIT License</a>
+  · Python 3.11+
+  · SQLite
+  · MCP
+</p>
 
-The developer should not need to run memory commands during normal work. After one-time setup, the connected agent is responsible for:
+---
 
-- **Before work:** call `memory_begin_task` to retrieve relevant context from the automatically maintained project index.
-- **During work:** search existing memories and indexed code instead of repeatedly scanning the repository.
-- **After work:** call `memory_finish_task` to preserve durable decisions, discoveries, pitfalls, and unresolved work.
-- **When needed:** immediately save important decisions through `memory_remember`.
+## Overview
 
-Amom does not make an agent automatically remember without integration. Each agent must be connected through MCP and instructed through its native user-level rules where supported. The included setup prompt performs this one-time, device-wide integration.
+Amom gives connected AI coding agents a shared, local SQLite knowledge base. It combines project indexing, searchable code context, and persistent memories so agents can start work with relevant context and preserve useful findings when a task is complete.
 
-## Install through your AI agent (recommended)
+Instead of maintaining separate memory files for each assistant, Amom provides one project-aware memory service that can be used by multiple MCP-compatible agents.
 
-**Copy this short prompt and send it to your AI agent** to configure Amom globally for the AI agents installed on this device:
+> **Project status:** Early development. The storage, incremental indexing, retrieval, and MCP foundations are available. Language-aware parsing and retrieval quality are still evolving.
+
+## How it works
+
+Amom is designed around an agent-managed workflow:
+
+1. **Start a task** — the agent calls `memory_begin_task` to refresh the project index incrementally and retrieve relevant context.
+2. **Work with context** — the agent searches indexed code and existing memories instead of repeatedly scanning the entire repository.
+3. **Save useful knowledge** — the agent calls `memory_finish_task` to preserve durable decisions, discoveries, pitfalls, and unresolved work.
+4. **Remember important decisions immediately** — the agent can call `memory_remember` whenever useful knowledge should not wait until the end of a task.
+
+Amom does not make an agent remember automatically by itself. Each client must be connected through MCP and given instructions to use the tools. The setup guide helps configure compatible agents at user/global scope.
+
+## Key capabilities
+
+- **Shared memory:** one local SQLite database for connected agents and projects.
+- **Project isolation:** project memories stay scoped to their project; only explicitly global memories are shared.
+- **Incremental indexing:** SHA-256 content hashes avoid unnecessary re-indexing.
+- **Code search:** SQLite FTS5 search across indexed source chunks, symbols, and saved memories.
+- **Context retrieval:** compact context packs include source paths, line ranges, and approximate token budgets.
+- **Background refresh:** a dependency-free polling watcher keeps the index up to date.
+- **Project detection:** uses MCP workspace roots when available, with explicit project selection as a fallback.
+- **Safer indexing:** respects root and nested `.gitignore` rules and excludes common secrets, generated files, binaries, and symlinks.
+- **Local by design:** no hosted database, cloud account, or telemetry is required.
+
+## Get started
+
+### Recommended: configure your AI agents
+
+Copy this prompt and send it to your AI coding agent:
 
 ```text
 Set up Amom globally for all AI agents installed on this device by following https://github.com/asimawdah/amom/blob/main/docs/AGENT_SETUP_PROMPT.md
 ```
 
-The setup guide configures each detected agent at user/global scope, preserves existing settings, and adds user-level instructions where supported. The shared server follows each agent's workspace roots so memories remain scoped to the active project.
+The [agent setup guide](docs/AGENT_SETUP_PROMPT.md) explains how to configure supported clients at user/global scope while preserving existing settings. It also adds instructions for using Amom throughout the agent's workflow where the client supports user-level rules.
 
-For manual global MCP setup, use the matching command:
+Some clients require a one-time restart or reload after their MCP configuration changes.
 
-| Agent | Install command |
-|---|---|
+### Manual MCP setup
+
+Amom runs as an MCP server over stdio. The following commands use `uvx` to run it directly from GitHub:
+
+| Agent | Command |
+| --- | --- |
 | Claude Code | `claude mcp add --scope user amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp` |
 | OpenAI Codex CLI | `codex mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp` |
 | Gemini CLI | `gemini mcp add --scope user amom uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp` |
-| OpenCode | Use its user-level MCP configuration as described in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). |
 
-For Cursor and other MCP-compatible agents, use their user-level configuration examples in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). These commands require `uvx`; if it is not installed, use the setup guide's fallback instructions.
+For OpenCode, Cursor, and other MCP-compatible clients, use the configuration examples in the [agent setup guide](docs/AGENT_SETUP_PROMPT.md).
 
-No manual memory commands are part of the daily workflow. Some agents require a one-time restart/reload after their MCP configuration changes.
+If `uvx` is not installed, follow the guide's alternative installation instructions.
 
-## Why memories stay attached to the right project
+## Installation
 
-A global installation omits `--root`, allowing Amom to ask the MCP client for its workspace roots (`roots/list`) so the same server can follow the agent across repositories. If the client does not implement roots, Amom checks whether the server was launched inside a recognizable project, then falls back to the shared workspace with a warning.
+### Install from PyPI
 
-If a response says `shared_workspace: true`, or `project_root` is not the checkout you are working in, call `memory_use_project` once with the absolute path:
-
-```text
-memory_use_project(project_root="/absolute/path/to/checkout")
-```
-
-The selection is sticky for that MCP session, and `memory_finish_task` links all saved memories to that project. Use `memory_projects` to inspect the registry and `memory_status` to verify the active project.
-
-## What works today
-
-- One local SQLite database shared across connected projects and agents.
-- Incremental indexing using SHA-256 content hashes.
-- SQLite FTS5 search across source chunks, symbols, and saved memories.
-- Python AST extraction and heuristic extraction for other supported languages.
-- Basic local import dependency edges.
-- Project-scoped and explicitly global memories.
-- Compact context packs with source paths, line ranges, and approximate token budgets.
-- MCP tools for task-start retrieval, task-completion memory capture, search, recall, indexing, and status. The first task call incrementally reconciles the project index in a worker thread and starts a background watcher; agents do not need to invoke indexing during normal work.
-- Dependency-free polling watcher for independent background index refresh.
-- Root and nested `.gitignore` filtering and common secret/generated-file exclusions.
-- Automatic project detection from the MCP client's workspace roots, with an explicit project-selection tool for clients that do not report roots.
-- Schema versioning and migrations, per-project cross-process index locks, and private database permissions.
-
-## Requirements
-
-- Python 3.11+
-- SQLite built with FTS5
-- MCP extra for agent integration
-- `uvx` (recommended for running directly from GitHub)
-
-## Manual developer installation
-
-For contributors and developers who intentionally prefer a local checkout:
+When the `amom` distribution is published to PyPI, install the MCP-enabled package with:
 
 ```bash
-git clone https://github.com/asimawdah/amom.git
-cd amom
-python -m pip install ".[mcp]"
+python -m pip install "amom[mcp]"
 ```
 
-Normal users should use the [AI-agent setup prompt](docs/AGENT_SETUP_PROMPT.md) instead of manually running commands.
+### Install from GitHub
 
-## Python library
-
-Amom can also be installed directly from GitHub and used as a Python library:
+To install the current source directly from GitHub:
 
 ```bash
 python -m pip install "amom[mcp] @ git+https://github.com/asimawdah/amom.git"
 ```
+
+### Local development installation
+
+For contributors working from a local checkout:
+
+```bash
+git clone https://github.com/asimawdah/amom.git
+cd amom
+python -m pip install -e ".[dev,mcp]"
+```
+
+## Python library
+
+Amom can also be used as a Python library:
 
 ```python
 from amom import Database, remember
 
 database = Database()
 project = database.register_project("/absolute/path/to/project")
-memory = remember(database, "Use SQLite WAL mode.", root=project["root"], category="decision")
+
+memory = remember(
+    database,
+    "Use SQLite WAL mode.",
+    root=project["root"],
+    category="decision",
+)
 ```
 
-Library calls that use the default database honor `AMOM_DB`; CLI and MCP configuration override it with `--db` when needed.
-
-## Shared database
-
-The database is stored in the operating system's user data directory:
-
-- Linux: `~/.local/share/amom/database/amom.sqlite3`
-- macOS: `~/Library/Application Support/amom/database/amom.sqlite3`
-- Windows: `%LOCALAPPDATA%/amom/database/amom.sqlite3`
-
-Override with `AMOM_DB` when needed. Data stays on the local machine; Amom does not require a cloud service or hosted database.
+Library calls that use the default database honor the `AMOM_DB` environment variable. The CLI and MCP server can override the database path with `--db` when needed.
 
 ## MCP tools
 
-| Tool | Purpose |
-|---|---|
-| `memory_begin_task` | Start a task: incrementally refresh the index and return relevant context. |
-| `memory_finish_task` | End a task: save durable summary, decisions, discoveries, pitfalls, and unresolved work. |
+| Tool | Description |
+| --- | --- |
+| `memory_begin_task` | Refresh the project index incrementally and retrieve relevant task context. |
+| `memory_finish_task` | Save a task summary, decisions, discoveries, pitfalls, and unresolved work. |
 | `memory_get_context` | Retrieve a compact context pack for a focused query. |
 | `memory_search_code` | Search indexed code chunks and symbols. |
-| `memory_remember` | Save a durable project or global memory. |
-| `memory_update` | Correct an existing memory in place. |
-| `memory_forget` | Delete a wrong or obsolete memory. |
+| `memory_remember` | Save a durable project-scoped or global memory. |
+| `memory_update` | Correct an existing memory. |
+| `memory_forget` | Delete an incorrect or obsolete memory. |
 | `memory_recall` | Search saved memories. |
-| `memory_index_project` | Manually request an incremental project index refresh. |
-| `memory_use_project` | Pin the session to an explicit checkout when automatic detection is wrong. |
-| `memory_projects` | List every project registered in the shared database. |
+| `memory_index_project` | Manually request an incremental index refresh. |
+| `memory_use_project` | Select an explicit project checkout for the current MCP session. |
+| `memory_projects` | List projects registered in the shared database. |
 | `memory_status` | Inspect the active project, index, and memory counts. |
 
-Every project-scoped tool accepts an optional `project_root`. The server resolves the project in this order: an explicit `project_root` or `memory_use_project` selection, the MCP client's workspace roots, a project-scoped `--root`, a detectable process working directory, and finally the shared workspace. When the shared workspace is returned, the response includes a warning and the agent should call `memory_use_project` with the absolute checkout path. All servers share the same local database; project memories stay isolated, and only explicitly global memories are shared.
+### Project selection
 
-## Security and privacy
+Amom resolves the active project using the following order:
 
-- No cloud service, telemetry, or hosted database is required.
+1. An explicit `project_root` or a `memory_use_project` selection.
+2. Workspace roots reported by the MCP client.
+3. A project-scoped `--root` argument.
+4. A detectable process working directory.
+5. The shared workspace as a final fallback.
+
+If a tool response reports `shared_workspace: true`, or its `project_root` does not match the checkout being worked on, select the correct project for that MCP session:
+
+```text
+memory_use_project(project_root="/absolute/path/to/checkout")
+```
+
+The selection remains active for that MCP session. Use `memory_status` to verify the active project and `memory_projects` to inspect the project registry.
+
+## Data storage and privacy
+
+Amom stores its database in the operating system's user data directory:
+
+| Platform | Default database location |
+| --- | --- |
+| Linux | `~/.local/share/amom/database/amom.sqlite3` |
+| macOS | `~/Library/Application Support/amom/database/amom.sqlite3` |
+| Windows | `%LOCALAPPDATA%/amom/database/amom.sqlite3` |
+
+Set `AMOM_DB` to use a different database path.
+
+- Your data stays on your machine. Amom does not require a cloud service or hosted database.
 - The indexer skips common environment files, credential-like filenames, private-key extensions, symlinks, binary files, and generated directories.
-- Never save credentials, access tokens, private keys, or other secrets as memories.
-- The local database can contain source excerpts and project knowledge. Protect it as you would protect your source checkout. The database is plaintext SQLite in a private `0700` directory with `0600` file permissions, but it is not encrypted at rest; use full-disk encryption if that threat matters to you.
+- Never save passwords, access tokens, private keys, or other secrets as memories.
+- The database may contain source excerpts and project knowledge. It uses a private directory (`0700`) and file permissions (`0600`), but the SQLite database is **not encrypted at rest**. Use full-disk encryption if protection against offline disk access is required.
+
+## Requirements
+
+- Python 3.11 or newer
+- SQLite compiled with FTS5 support
+- The MCP extra for agent integration
+- `uvx` for the recommended GitHub-based agent setup
 
 ## Development
+
+Install development dependencies and run the checks:
 
 ```bash
 python -m pip install -e ".[dev,mcp]"
@@ -151,11 +203,11 @@ ruff check src tests
 ## Roadmap
 
 - Tree-sitter parsing and language-aware symbol/import extraction.
-- Call/reference graph and change-impact analysis.
+- Call/reference graphs and change-impact analysis.
 - Memory provenance, confidence, freshness, deduplication, and superseding facts.
 - Retrieval evaluation and optional local semantic search.
-- Native setup/integration helpers for more coding agents.
+- Native setup and integration helpers for more coding agents.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Amom is licensed under the [MIT License](LICENSE).
