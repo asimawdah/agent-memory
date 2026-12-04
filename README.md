@@ -15,34 +15,34 @@ The developer should not need to run memory commands during normal work. After o
 - **After work:** call `memory_finish_task` to preserve durable decisions, discoveries, pitfalls, and unresolved work.
 - **When needed:** immediately save important decisions through `memory_remember`.
 
-Amom does not make an agent automatically remember without integration. The agent must be connected through MCP and instructed through its native project rules. The included setup prompt performs this one-time integration.
+Amom does not make an agent automatically remember without integration. Each agent must be connected through MCP and instructed through its native user-level rules where supported. The included setup prompt performs this one-time, device-wide integration.
 
 ## Install through your AI agent (recommended)
 
-**Copy this short prompt and send it to your AI agent** while it is open in the project you want to connect:
+**Copy this short prompt and send it to your AI agent** to configure Amom globally for the AI agents installed on this device:
 
 ```text
-Set up Amom for this project by following https://github.com/asimawdah/amom/blob/main/docs/AGENT_SETUP_PROMPT.md
+Set up Amom globally for all AI agents installed on this device by following https://github.com/asimawdah/amom/blob/main/docs/AGENT_SETUP_PROMPT.md
 ```
 
-The setup guide includes native MCP installation commands for Claude Code, OpenAI Codex CLI, Gemini CLI, and OpenCode, plus configuration examples for Cursor and other MCP-compatible agents. The agent should choose the correct method, preserve existing settings, and add the project instructions that make memory retrieval and saving automatic.
+The setup guide configures each detected agent at user/global scope, preserves existing settings, and adds user-level instructions where supported. The shared server follows each agent's workspace roots so memories remain scoped to the active project.
 
-For manual MCP setup, run the matching command from the project directory:
+For manual global MCP setup, use the matching command:
 
 | Agent | Install command |
 |---|---|
-| Claude Code | `claude mcp add --scope project amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
-| OpenAI Codex CLI | `codex mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
-| Gemini CLI | `gemini mcp add amom uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
-| OpenCode | `opencode mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
+| Claude Code | `claude mcp add --scope user amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp` |
+| OpenAI Codex CLI | `codex mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp` |
+| Gemini CLI | `gemini mcp add --scope user amom uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp` |
+| OpenCode | Use its user-level MCP configuration as described in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). |
 
-For Cursor and other MCP-compatible agents, use the configuration examples in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). These commands require `uvx`; if it is not installed, use the setup guide's fallback instructions.
+For Cursor and other MCP-compatible agents, use their user-level configuration examples in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). These commands require `uvx`; if it is not installed, use the setup guide's fallback instructions.
 
 No manual memory commands are part of the daily workflow. Some agents require a one-time restart/reload after their MCP configuration changes.
 
 ## Why memories stay attached to the right project
 
-A project-scoped `--root "$PWD"` configuration is the simplest setup: that server always serves one checkout. A single shared server installed globally cannot use a fixed root, because the agent may work in any repository. In that case Amom asks the MCP client for its workspace roots (`roots/list`). If the client does not implement roots, it checks whether the server was launched inside a recognizable project, then falls back to the shared workspace with a warning.
+A global installation omits `--root`, allowing Amom to ask the MCP client for its workspace roots (`roots/list`) so the same server can follow the agent across repositories. If the client does not implement roots, Amom checks whether the server was launched inside a recognizable project, then falls back to the shared workspace with a warning.
 
 If a response says `shared_workspace: true`, or `project_root` is not the checkout you are working in, call `memory_use_project` once with the absolute path:
 
