@@ -23,7 +23,7 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-dependencies = ["platformdirs>=4.2", "pathspec>=1.0"]
+dependencies = ["platformdirs>=4.2", "pathspec>=1.0", "mcp>=1.2,<2"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2,<2"]

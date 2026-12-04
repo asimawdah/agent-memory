@@ -31,10 +31,10 @@ For manual MCP setup, run the matching command from the project directory:
 
 | Agent | Install command |
 |---|---|
-| Claude Code | `claude mcp add --scope project amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"` |
-| OpenAI Codex CLI | `codex mcp add amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"` |
-| Gemini CLI | `gemini mcp add amom uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"` |
-| OpenCode | `opencode mcp add amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"` |
+| Claude Code | `claude mcp add --scope project amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
+| OpenAI Codex CLI | `codex mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
+| Gemini CLI | `gemini mcp add amom uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
+| OpenCode | `opencode mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"` |
 
 For Cursor and other MCP-compatible agents, use the configuration examples in [the full setup guide](docs/AGENT_SETUP_PROMPT.md). These commands require `uvx`; if it is not installed, use the setup guide's fallback instructions.
 
@@ -85,6 +85,24 @@ python -m pip install ".[mcp]"
 ```
 
 Normal users should use the [AI-agent setup prompt](docs/AGENT_SETUP_PROMPT.md) instead of manually running commands.
+
+## Python library
+
+Amom can also be installed directly from GitHub and used as a Python library:
+
+```bash
+python -m pip install "amom[mcp] @ git+https://github.com/asimawdah/amom.git"
+```
+
+```python
+from amom import Database, remember
+
+database = Database()
+project = database.register_project("/absolute/path/to/project")
+memory = remember(database, "Use SQLite WAL mode.", root=project["root"], category="decision")
+```
+
+Library calls that use the default database honor `AMOM_DB`; CLI and MCP configuration override it with `--db` when needed.
 
 ## Shared database
 

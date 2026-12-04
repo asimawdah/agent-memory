@@ -19,25 +19,25 @@ Use the native MCP setup method for the agent that is currently running. These c
 ### Claude Code
 
 ```bash
-claude mcp add --scope project amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
+claude mcp add --scope project amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"
 ```
 
 ### OpenAI Codex CLI
 
 ```bash
-codex mcp add amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
+codex mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"
 ```
 
 ### Gemini CLI
 
 ```bash
-gemini mcp add amom uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
+gemini mcp add amom uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"
 ```
 
 ### OpenCode
 
 ```bash
-opencode mcp add amom -- uvx --from git+https://github.com/asimawdah/amom.git amom mcp --root "$PWD"
+opencode mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp --root "$PWD"
 ```
 
 ### Cursor
@@ -51,7 +51,7 @@ Add this server to `.cursor/mcp.json` in the project. Merge it into the existing
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/asimawdah/amom.git",
+        "amom[mcp] @ git+https://github.com/asimawdah/amom.git",
         "amom",
         "mcp",
         "--root",
@@ -71,7 +71,7 @@ Use the agent's native MCP settings and add the equivalent stdio server entry:
   "command": "uvx",
   "args": [
     "--from",
-    "git+https://github.com/asimawdah/amom.git",
+    "amom[mcp] @ git+https://github.com/asimawdah/amom.git",
     "amom",
     "mcp",
     "--root",

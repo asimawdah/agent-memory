@@ -8,14 +8,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import allow_unsafe_root, is_unsafe_project_root
+from .config import allow_unsafe_root, database_path, is_unsafe_project_root
 
 SCHEMA_VERSION = 2
 
 
 class Database:
-    def __init__(self, path: str | Path):
-        self.path = Path(path).expanduser()
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(database_path(path)).expanduser().resolve()
         self._prepare_path()
         self.initialize()
 

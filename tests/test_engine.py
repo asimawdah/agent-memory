@@ -8,6 +8,14 @@ from amom.indexer import index_project
 from amom.retrieval import get_context, remember, search_code, search_memories
 
 
+def test_public_library_exports():
+    import amom
+
+    assert amom.Database is Database
+    assert amom.remember is remember
+    assert amom.search_code is search_code
+
+
 def make_project(tmp_path: Path) -> Path:
     root = tmp_path / "sample-app"
     (root / "src" / "auth").mkdir(parents=True)
