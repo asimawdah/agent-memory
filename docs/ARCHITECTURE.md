@@ -15,7 +15,7 @@
 AI agent
    │ MCP (stdio) or CLI
    ▼
-Agent Memory API
+Amom API
    ├── Project registry
    ├── Incremental indexer
    │     ├── filesystem + .gitignore filters

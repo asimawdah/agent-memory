@@ -7,9 +7,9 @@ from pathlib import Path
 
 from platformdirs import user_data_path
 
-APP_NAME = "agent-memory"
+APP_NAME = "amom"
 DEFAULT_DATA_DIR = Path(user_data_path(APP_NAME, appauthor=False))
-DEFAULT_DATABASE_PATH = DEFAULT_DATA_DIR / "database" / "agent-memory.sqlite3"
+DEFAULT_DATABASE_PATH = DEFAULT_DATA_DIR / "database" / "amom.sqlite3"
 
 # The installer may create a single shared MCP server rooted here. It is not a
 # real project; project-scoped requests must use the client's workspace roots or
@@ -49,19 +49,22 @@ DEFAULT_CHUNK_LINES = 80
 DEFAULT_CHUNK_OVERLAP = 12
 
 # Escape hatch for intentionally indexing a home directory or filesystem root.
-ALLOW_UNSAFE_ROOT_ENV = "AGENT_MEMORY_ALLOW_UNSAFE_ROOT"
-PROJECT_ROOT_ENV = "AGENT_MEMORY_PROJECT_ROOT"
+ALLOW_UNSAFE_ROOT_ENV = "AMOM_ALLOW_UNSAFE_ROOT"
+PROJECT_ROOT_ENV = "AMOM_PROJECT_ROOT"
+LEGACY_ALLOW_UNSAFE_ROOT_ENV = "AGENT_MEMORY_ALLOW_UNSAFE_ROOT"
+LEGACY_PROJECT_ROOT_ENV = "AGENT_MEMORY_PROJECT_ROOT"
+LEGACY_DATABASE_ENV = "AGENT_MEMORY_DB"
 
 
 def database_path(override: str | Path | None = None) -> Path:
     """Return the shared local database path, honoring an explicit override."""
-    raw = override or os.environ.get("AGENT_MEMORY_DB")
+    raw = override or os.environ.get("AMOM_DB") or os.environ.get(LEGACY_DATABASE_ENV)
     return Path(raw).expanduser() if raw else DEFAULT_DATABASE_PATH
 
 
 def env_project_root() -> Path | None:
     """Return the explicit project root supplied through the environment."""
-    raw = os.environ.get(PROJECT_ROOT_ENV)
+    raw = os.environ.get(PROJECT_ROOT_ENV) or os.environ.get(LEGACY_PROJECT_ROOT_ENV)
     if not raw:
         return None
     path = Path(raw).expanduser()
@@ -91,7 +94,10 @@ def is_unsafe_project_root(root: str | Path) -> bool:
 
 def allow_unsafe_root() -> bool:
     """Whether the developer explicitly opted into indexing an unsafe root."""
-    return os.environ.get(ALLOW_UNSAFE_ROOT_ENV, "").strip().lower() in {
+    value = os.environ.get(ALLOW_UNSAFE_ROOT_ENV) or os.environ.get(
+        LEGACY_ALLOW_UNSAFE_ROOT_ENV
+    )
+    return (value or "").strip().lower() in {
         "1",
         "true",
         "yes",

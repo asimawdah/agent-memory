@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from agent_memory.config import SHARED_WORKSPACE_DIR
-from agent_memory.database import Database
-from agent_memory.projects import (
+from amom.config import SHARED_WORKSPACE_DIR
+from amom.database import Database
+from amom.projects import (
     ProjectResolver,
     detect_process_project,
     path_from_root_uri,
@@ -69,7 +69,7 @@ def test_client_roots_take_precedence_over_configured_root(tmp_path: Path, monke
     configured.mkdir()
     project = tmp_path / "real-project"
     project.mkdir()
-    monkeypatch.setattr("agent_memory.projects.detect_process_project", lambda: None)
+    monkeypatch.setattr("amom.projects.detect_process_project", lambda: None)
     resolver = ProjectResolver(Database(tmp_path / "db.sqlite3"), configured)
 
     resolved = resolve(resolver, FakeContext(project))
@@ -89,7 +89,7 @@ def test_client_roots_prefer_the_workspace_containing_the_process(
     database = Database(tmp_path / "db.sqlite3")
     resolver = ProjectResolver(database, first)
     monkeypatch.chdir(nested)
-    monkeypatch.setattr("agent_memory.projects.detect_process_project", lambda: None)
+    monkeypatch.setattr("amom.projects.detect_process_project", lambda: None)
 
     resolved = resolve(resolver, FakeContext(first, second))
 
@@ -128,7 +128,7 @@ def test_explicit_selection_is_sticky(tmp_path: Path):
 def test_environment_project_root_selects_the_project(tmp_path: Path, monkeypatch):
     project = tmp_path / "environment-project"
     project.mkdir()
-    monkeypatch.setenv("AGENT_MEMORY_PROJECT_ROOT", str(project))
+    monkeypatch.setenv("AMOM_PROJECT_ROOT", str(project))
     resolver = ProjectResolver(Database(tmp_path / "db.sqlite3"), tmp_path)
 
     resolved = resolve(resolver, FakeContext(tmp_path))
@@ -141,9 +141,9 @@ def test_shared_workspace_is_flagged(tmp_path: Path, monkeypatch):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setattr(
-        "agent_memory.config.SHARED_WORKSPACE_DIR", workspace.resolve()
+        "amom.config.SHARED_WORKSPACE_DIR", workspace.resolve()
     )
-    monkeypatch.setattr("agent_memory.projects.detect_process_project", lambda: None)
+    monkeypatch.setattr("amom.projects.detect_process_project", lambda: None)
     resolver = ProjectResolver(Database(tmp_path / "db.sqlite3"), workspace)
 
     resolved = resolve(resolver)
@@ -168,23 +168,23 @@ def test_process_directory_fallback_requires_a_project_marker(tmp_path: Path, mo
 
 def test_unsafe_project_roots_are_rejected(tmp_path: Path, monkeypatch):
     database = Database(tmp_path / "db.sqlite3")
-    monkeypatch.delenv("AGENT_MEMORY_ALLOW_UNSAFE_ROOT", raising=False)
+    monkeypatch.delenv("AMOM_ALLOW_UNSAFE_ROOT", raising=False)
 
     with pytest.raises(ValueError, match="Refusing to register"):
         database.register_project(Path("/"))
     with pytest.raises(ValueError, match="Refusing to register"):
         database.register_project(Path.home())
 
-    monkeypatch.setenv("AGENT_MEMORY_ALLOW_UNSAFE_ROOT", "1")
+    monkeypatch.setenv("AMOM_ALLOW_UNSAFE_ROOT", "1")
     # Registration is now allowed, but this test only checks the guard message;
     # indexing the real home directory would be unacceptably slow.
-    from agent_memory.database import Database as DatabaseClass
+    from amom.database import Database as DatabaseClass
 
     assert DatabaseClass._validate_root(tmp_path) == tmp_path.resolve()
 
 
 def test_shared_workspace_path_is_recognized(tmp_path: Path, monkeypatch):
-    from agent_memory import config
+    from amom import config
 
     monkeypatch.setattr(config, "SHARED_WORKSPACE_DIR", tmp_path.resolve())
     assert config.is_shared_workspace(tmp_path) is True

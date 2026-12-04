@@ -8,8 +8,8 @@ import pytest
 from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from agent_memory.database import Database
-from agent_memory.mcp_server import build_server
+from amom.database import Database
+from amom.mcp_server import build_server
 
 
 def make_project(root: Path, class_name: str) -> Path:
@@ -209,8 +209,8 @@ def test_shared_workspace_warns_and_supports_explicit_project_root(
     workspace.mkdir()
     project = make_project(tmp_path / "project", "ProjectService")
     database = Database(tmp_path / "memory.sqlite3")
-    monkeypatch.setattr("agent_memory.config.SHARED_WORKSPACE_DIR", workspace.resolve())
-    monkeypatch.setattr("agent_memory.projects.detect_process_project", lambda: None)
+    monkeypatch.setattr("amom.config.SHARED_WORKSPACE_DIR", workspace.resolve())
+    monkeypatch.setattr("amom.projects.detect_process_project", lambda: None)
     runtime = build_server(database=database, root=workspace, watch=False)
 
     async def scenario(session):
@@ -319,7 +319,7 @@ def test_finish_task_deduplicates_items_within_a_call(
 ):
     project = make_project(tmp_path / "project", "DedupService")
     database = Database(tmp_path / "db.sqlite3")
-    monkeypatch.setattr("agent_memory.projects.detect_process_project", lambda: None)
+    monkeypatch.setattr("amom.projects.detect_process_project", lambda: None)
     runtime = build_server(database=database, root=project, watch=False)
 
     async def scenario(session):

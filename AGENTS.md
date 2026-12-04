@@ -1,6 +1,6 @@
-# Agent Memory — automatic project memory
+# Amom — automatic project memory
 
-This project uses Agent Memory as its persistent local memory. The memory service is shared with other connected AI agents and projects.
+This project uses Amom as its persistent local memory. The memory service is shared with other connected AI agents and projects.
 
 ## Mandatory lifecycle
 

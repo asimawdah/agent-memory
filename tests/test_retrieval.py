@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_memory.indexer import index_project
-from agent_memory.retrieval import (
+from amom.indexer import index_project
+from amom.retrieval import (
     forget_memory,
     get_context,
     remember,

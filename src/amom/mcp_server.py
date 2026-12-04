@@ -85,7 +85,7 @@ class IndexCoordinator:
 
         Thread(
             target=run,
-            name=f"agent-memory-watcher-{root.name}",
+            name=f"amom-watcher-{root.name}",
             daemon=True,
         ).start()
         return True
@@ -144,7 +144,7 @@ def build_server(
     resolver = ProjectResolver(database, project_root)
     coordinator = IndexCoordinator(database)
     server = FastMCP(
-        "agent-memory",
+        "amom",
         instructions=(
             "Local project memory. Call memory_begin_task at the start of every "
             "coding task and memory_finish_task at the end of every meaningful "

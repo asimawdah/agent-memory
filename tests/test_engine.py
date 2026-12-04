@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_memory.database import Database
-from agent_memory.indexer import index_project
-from agent_memory.retrieval import get_context, remember, search_code, search_memories
+from amom.database import Database
+from amom.indexer import index_project
+from amom.retrieval import get_context, remember, search_code, search_memories
 
 
 def make_project(tmp_path: Path) -> Path:
@@ -130,7 +130,7 @@ def test_context_reports_truncation_when_results_are_dropped(tmp_path: Path):
 
 
 def test_watcher_detects_file_changes_and_deletions(tmp_path: Path):
-    from agent_memory.watcher import refresh_if_changed
+    from amom.watcher import refresh_if_changed
 
     root = make_project(tmp_path)
     database = Database(tmp_path / "memory.sqlite3")
