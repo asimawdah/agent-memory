@@ -366,3 +366,73 @@ def test_invalid_tool_arguments_surface_as_errors(tmp_path: Path):
         run_session(runtime, None, scenario)
     finally:
         runtime.close()
+
+
+def test_extended_task_tools_expose_structure_history_and_compact_search(
+    tmp_path: Path,
+):
+    project = make_project(tmp_path / "project", "CatalogService")
+    database = Database(tmp_path / "memory.sqlite3")
+    runtime = build_server(database=database, root=project, watch=False)
+
+    async def scenario(session):
+        # An empty query is valid and returns orientation context instead of
+        # forcing the agent to invent a search phrase before looking around.
+        error, started, _ = await call(session, "memory_begin_task")
+        assert error is False
+        assert started["structure"]["file_count"] == 1
+        assert started["structure"]["languages"]["python"]["files"] == 1
+        assert started["files"] == []
+        assert started["recent_events"]
+
+        error, remembered, _ = await call(
+            session,
+            "memory_remember",
+            {
+                "content": "CatalogService uses the repository boundary.",
+                "category": "architecture",
+                "tags": ["catalog", "boundary"],
+                "importance": 0.95,
+            },
+        )
+        assert error is False
+        assert remembered["memory"]["tags"] == ["catalog", "boundary"]
+        assert remembered["memory"]["importance"] >= 0.9
+
+        error, search, _ = await call(
+            session, "memory_search", {"query": "CatalogService"}
+        )
+        assert error is False
+        assert search["files"]
+        assert search["symbols"]
+        assert search["memories"]
+        assert search["returned"] == (
+            len(search["files"]) + len(search["symbols"]) + len(search["memories"])
+        )
+
+        error, structure, _ = await call(
+            session, "memory_project_structure", {"include_tree": True}
+        )
+        assert error is False
+        assert structure["registered"] is True
+        assert structure["structure"]["file_count"] == 1
+        assert any("src/service.py" in line for line in structure["structure"]["tree"])
+
+        error, history, _ = await call(session, "memory_history")
+        assert error is False
+        assert history["registered"] is True
+        kinds = {event["kind"] for event in history["events"]}
+        assert {"project.registered", "index.completed", "structure.saved"} <= kinds
+        assert history["runs"]
+
+        error, status, _ = await call(session, "memory_status")
+        assert error is False
+        assert status["registered"] is True
+        assert status["status"]["memory_stats"]["by_category"]
+        assert status["status"]["structure"]["file_count"] == 1
+        assert status["version"]
+
+    try:
+        run_session(runtime, roots_callback(project), scenario)
+    finally:
+        runtime.close()

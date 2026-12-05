@@ -119,3 +119,94 @@ def test_project_lock_path_is_stable_for_equivalent_roots(tmp_path: Path):
     assert project_lock_path(database.path, root) == project_lock_path(
         database.path, root / "."
     )
+
+
+def test_gitignore_negation_reincludes_a_file(tmp_path: Path):
+    root = make_project(tmp_path)
+    (root / ".gitignore").write_text("*.py\ngenerated/\n!keep.py\n", encoding="utf-8")
+    (root / "keep.py").write_text("class Keep:\n    pass\n", encoding="utf-8")
+    (root / "drop.py").write_text("class Drop:\n    pass\n", encoding="utf-8")
+    (root / "generated").mkdir()
+    (root / "generated" / "inside.py").write_text("x = 1\n", encoding="utf-8")
+
+    database = Database(tmp_path / "memory.sqlite3")
+    index_project(database, root)
+
+    with database.connect() as connection:
+        paths = {row["path"] for row in connection.execute("SELECT path FROM files")}
+    assert paths == {"README.md", "keep.py", ".gitignore"}
+
+
+def test_nested_gitignore_can_reinclude_a_parent_ignored_file(tmp_path: Path):
+    root = make_project(tmp_path)
+    (root / ".gitignore").write_text("*.py\n", encoding="utf-8")
+    (root / "src" / ".gitignore").write_text("!app.py\n", encoding="utf-8")
+
+    database = Database(tmp_path / "memory.sqlite3")
+    index_project(database, root)
+
+    with database.connect() as connection:
+        paths = {row["path"] for row in connection.execute("SELECT path FROM files")}
+    assert paths == {"README.md", "src/app.py", ".gitignore", "src/.gitignore"}
+
+
+def test_git_info_exclude_is_honored_and_can_be_overridden(tmp_path: Path):
+    root = make_project(tmp_path)
+    (root / ".git" / "info").mkdir(parents=True)
+    (root / ".git" / "info" / "exclude").write_text(
+        "hidden.py\nvisible.py\n", encoding="utf-8"
+    )
+    (root / ".gitignore").write_text("!visible.py\n", encoding="utf-8")
+    (root / "hidden.py").write_text("class Hidden:\n    pass\n", encoding="utf-8")
+    (root / "visible.py").write_text("class Visible:\n    pass\n", encoding="utf-8")
+
+    database = Database(tmp_path / "memory.sqlite3")
+    index_project(database, root)
+
+    with database.connect() as connection:
+        paths = {row["path"] for row in connection.execute("SELECT path FROM files")}
+    assert "hidden.py" not in paths
+    assert "visible.py" in paths
+
+
+def test_index_records_line_counts_runs_events_and_structure(tmp_path: Path):
+    root = make_project(tmp_path)
+    database = Database(tmp_path / "memory.sqlite3")
+    result = index_project(database, root, trigger="cli")
+    project = database.get_project(root)
+
+    assert result.duration_seconds >= 0
+    runs = database.list_runs(project["id"])
+    assert runs[0]["trigger"] == "cli"
+    assert runs[0]["indexed"] == result.indexed
+
+    events = database.list_events(project["id"])
+    kinds = {event["kind"] for event in events}
+    assert {"project.registered", "index.completed", "structure.saved"} <= kinds
+
+    with database.connect() as connection:
+        line_counts = {
+            row["path"]: row["line_count"]
+            for row in connection.execute("SELECT path, line_count FROM files")
+        }
+    assert line_counts["src/app.py"] == 2
+    assert line_counts["README.md"] == 1
+
+
+def test_index_backfills_line_counts_for_legacy_rows(tmp_path: Path):
+    root = make_project(tmp_path)
+    database = Database(tmp_path / "memory.sqlite3")
+    index_project(database, root)
+
+    with database.connect() as connection:
+        connection.execute("UPDATE files SET line_count = 0")
+
+    result = index_project(database, root)
+
+    assert result.unchanged == 2
+    with database.connect() as connection:
+        line_counts = [
+            row["line_count"]
+            for row in connection.execute("SELECT line_count FROM files")
+        ]
+    assert line_counts and all(value > 0 for value in line_counts)
