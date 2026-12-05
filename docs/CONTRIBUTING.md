@@ -22,7 +22,12 @@ Run the checks:
 ```bash
 pytest
 ruff check src tests
+python benchmarks/token_efficiency.py
 ```
+
+The benchmark builds a temporary project and prints JSON, compact, and locations
+response sizes. Keep the compact/locations reductions in the 60–90% range; a
+large regression usually means metadata crept back into the renderer.
 
 Build the distributions:
 

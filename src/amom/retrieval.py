@@ -22,6 +22,7 @@ from .structure import structure_from_index, structure_summary
 
 _MAX_MEMORY_CHARS = 20_000
 _DEFAULT_SNIPPET_CHARS = 900
+_DEFAULT_SNIPPET_LINES = 12
 _DEFAULT_MEMORY_CHARS = 600
 
 
@@ -64,12 +65,14 @@ def search_code(
     *,
     include_content: bool = False,
     max_chars: int = _DEFAULT_SNIPPET_CHARS,
+    max_lines: int = _DEFAULT_SNIPPET_LINES,
 ) -> dict:
     """Search indexed chunks and symbols, returning compact evidence.
 
     By default each code hit carries a small snippet centred on the first
     matching line rather than the whole 80-line chunk.  ``include_content``
     remains available for callers that explicitly want the full chunk.
+    ``max_lines`` bounds the snippet before ``max_chars`` is applied.
     """
     project = database.get_project(root)
     resolved_root = str(Path(root).resolve())
@@ -124,7 +127,7 @@ def search_code(
             row["content"],
             terms,
             start_line=row["start_line"],
-            max_lines=14,
+            max_lines=max_lines,
             max_chars=max_chars,
         )
         item = {
@@ -582,6 +585,7 @@ def get_context(
     limit: int = 8,
     include_content: bool = False,
     max_chars: int = _DEFAULT_SNIPPET_CHARS,
+    max_lines: int = _DEFAULT_SNIPPET_LINES,
 ) -> dict:
     """Build a compact, budgeted context pack for an agent task."""
     project = database.get_project(root)
@@ -594,6 +598,7 @@ def get_context(
         limit,
         include_content=include_content,
         max_chars=max_chars,
+        max_lines=max_lines,
     )
     memories = search_memories(
         database,

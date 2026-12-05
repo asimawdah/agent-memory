@@ -21,6 +21,7 @@ from .installer import (
     uninstall_agents,
 )
 from .installer import doctor as run_doctor
+from .render import render_context, render_recall, render_search
 from .retrieval import (
     forget_memory,
     get_context,
@@ -122,22 +123,29 @@ def _handle_search(args) -> int:
     database = _database(args)
     root = _root(args)
     _ensure_project(database, root)
+    format_value = "json" if args.include_content else args.format
+    compact = format_value != "json"
     result = search_code(
         database,
         root,
         args.query,
         args.limit,
         include_content=args.include_content,
-        max_chars=args.max_chars,
+        max_chars=320 if compact else args.max_chars,
+        max_lines=6 if compact else 12,
     )
     memories = search_memories(
         database,
         args.query,
         root,
         args.limit,
-        max_chars=args.max_chars,
+        max_chars=260 if compact else args.max_chars,
     )
-    _json({**result, "memories": memories})
+    payload = {**result, "memories": memories}
+    if format_value == "json":
+        _json(payload)
+    else:
+        print(render_search(payload, detail=format_value))
     return 0
 
 
@@ -145,17 +153,28 @@ def _handle_context(args) -> int:
     database = _database(args)
     root = _root(args)
     _ensure_project(database, root)
-    _json(
-        get_context(
-            database,
-            root,
-            args.query,
-            max_tokens=args.max_tokens,
-            limit=args.limit,
-            include_content=args.include_content,
-            max_chars=args.max_chars,
-        )
+    format_value = "json" if args.include_content else args.format
+    compact = format_value != "json"
+    pack = get_context(
+        database,
+        root,
+        args.query,
+        max_tokens=args.max_tokens,
+        limit=args.limit,
+        include_content=args.include_content,
+        max_chars=320 if compact else args.max_chars,
+        max_lines=6 if compact else 12,
     )
+    if format_value == "json":
+        _json(pack)
+    else:
+        print(
+            render_context(
+                pack,
+                detail=format_value,
+                max_chars=max(800, args.max_tokens * 4),
+            )
+        )
     return 0
 
 
@@ -210,16 +229,25 @@ def _handle_forget(args) -> int:
 def _handle_recall(args) -> int:
     database = _database(args)
     root = _root(args)
-    _ensure_project(database, root)
-    _json(
-        search_memories(
-            database,
-            args.query,
-            root,
-            args.limit,
-            max_chars=args.max_chars,
-        )
+    project, _, _ = _ensure_project(database, root)
+    compact = args.format != "json"
+    memories = search_memories(
+        database,
+        args.query,
+        root,
+        args.limit,
+        max_chars=260 if compact else args.max_chars,
     )
+    if args.format == "json":
+        _json(memories)
+    else:
+        print(
+            render_recall(
+                memories,
+                project=project.get("name") if project else root.name,
+                detail=args.format,
+            )
+        )
     return 0
 
 
@@ -483,6 +511,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Include the full indexed chunk instead of a compact snippet.",
     )
+    search_parser.add_argument(
+        "--format",
+        choices=("json", "compact", "locations"),
+        default="json",
+        help="json (default), compact text, or locations only (cheapest).",
+    )
     search_parser.set_defaults(handler=_handle_search)
 
     context_parser = subparsers.add_parser(
@@ -499,6 +533,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-content",
         action="store_true",
         help="Include full indexed chunks instead of compact snippets.",
+    )
+    context_parser.add_argument(
+        "--format",
+        choices=("json", "compact", "locations"),
+        default="json",
+        help="json (default), compact text, or locations only (cheapest).",
     )
     context_parser.set_defaults(handler=_handle_context)
 
@@ -560,6 +600,12 @@ def build_parser() -> argparse.ArgumentParser:
     recall_parser.add_argument("--root", default=".")
     recall_parser.add_argument("--limit", type=int, default=8)
     recall_parser.add_argument("--max-chars", type=int, default=600)
+    recall_parser.add_argument(
+        "--format",
+        choices=("json", "compact", "locations"),
+        default="json",
+        help="json (default), compact text, or locations only (cheapest).",
+    )
     recall_parser.set_defaults(handler=_handle_recall)
 
     projects_parser = subparsers.add_parser(

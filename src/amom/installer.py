@@ -26,7 +26,7 @@ AMOM_MARKER_END = "<!-- amom:end -->"
 AMOM_INSTRUCTIONS = """<!-- amom:begin -->
 ## Amom project memory
 
-At the start of every task, call `memory_begin_task` with a concise task description and read the returned context before exploring files. Use `memory_get_context`, `memory_search_code`, and `memory_recall` for targeted follow-up lookups; do not rescan the whole repository when the index can answer the question.
+At the start of every task, call `memory_begin_task` with a concise task description and read the returned context before exploring files. Use `memory_get_context`, `memory_search_code`, and `memory_recall` for targeted follow-up lookups; do not rescan the whole repository when the index can answer the question. Retrieval tools return compact text by default; pass `response_format="locations"` when you only need paths and line ranges, and use `response_format="json"` only for programmatic access.
 
 Save durable decisions, important implementation details, conventions, root causes and verified fixes, non-obvious pitfalls, and unresolved work with `memory_remember` as soon as they are discovered, then call `memory_finish_task` at the end. Never save passwords, API keys, tokens, private keys, secrets, personal data, or raw environment values. Do not save routine narration, speculative conclusions, temporary debugging output, or duplicate facts.
 

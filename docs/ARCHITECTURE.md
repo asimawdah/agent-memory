@@ -28,6 +28,7 @@
 | `indexer.py` | Filesystem walk, ignore rules, chunks, symbols, imports, relations, index runs. |
 | `search.py` | Query analysis, FTS query building, snippets, category normalization, similarity. |
 | `retrieval.py` | Code and memory search, context packs, deduplication, updates, deletion, pruning. |
+| `render.py` | Compact text rendering with hard character budgets; `locations` and `json` fallbacks. |
 | `structure.py` | Structure snapshots and compact summaries. |
 | `projects.py` | MCP project resolution, workspace roots, process-directory fallback. |
 | `watcher.py` | Dependency-free polling refresh loop. |
@@ -157,9 +158,17 @@ Chunk ranking starts from BM25 and adds a path-match boost. Symbol ranking uses
 BM25 plus exact-name, prefix, and class boosts. Results are diversified to at
 most two chunks and three symbols per path.
 
-Each code hit is a match-centred window (up to 14 lines and 900 characters) with
-the exact snippet line range. `include_content` returns the full chunk and its
-chunk range when explicitly requested.
+Each code hit is a match-centred window with the exact snippet line range. JSON
+and library responses use up to 12 lines and 900 characters; MCP compact
+responses use up to 6 lines and 320 characters. `include_content` returns the
+full chunk and its chunk range when explicitly requested, and forces JSON so the
+compact renderer cannot silently truncate it.
+
+MCP retrieval tools pass their payload through `render.py`, which emits
+line-oriented text (`F` file, `S` symbol, `M` memory, `D` dependency, `E` event)
+under a hard character budget. `response_format="locations"` skips snippets and
+signatures; `response_format="json"` returns the structured payload for clients
+that need every field.
 
 ### Memories
 
@@ -178,7 +187,11 @@ Updates keep the memory ID and replace the FTS row.
 dependency edges touching retrieved files, and the latest four events. The pack
 is serialized and compared with `max_tokens × 4` characters. Pruning removes
 disconnected dependencies, then the largest remaining item one at a time, and
-reports `estimated_chars`, `estimated_tokens`, and `truncated`.
+reports `estimated_chars`, `estimated_tokens`, and `truncated` in JSON mode.
+
+Compact mode then renders the pack through `render.py` under the same
+`max_tokens × 4` budget (floor 800 characters). Sections are appended in
+priority order and the response ends with `…` if the budget is exhausted.
 
 The budget is a guardrail, not a tokenizer. Four characters per token is a
 conservative estimate for English and source code.

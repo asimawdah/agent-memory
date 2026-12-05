@@ -144,6 +144,9 @@ The behavior must cover:
 - During work, use `memory_get_context`, `memory_search`, `memory_search_code`,
   and `memory_recall` for targeted follow-ups. Do not rescan the whole repository
   when the index can answer the question.
+- Retrieval tools return compact text by default. Use
+  `response_format="locations"` when only paths and line ranges are needed, and
+  `response_format="json"` only when a client must inspect every field.
 - Save durable decisions, implementation details, conventions, root causes,
   verified fixes, non-obvious pitfalls, and unresolved work immediately with
   `memory_remember`.
@@ -166,8 +169,10 @@ The behavior must cover:
 1. Run `amom doctor --strict` and resolve actionable warnings.
 2. Run `amom install --list` and confirm every detected client is configured.
 3. Start each client and confirm the Amom tools appear.
-4. Call `memory_begin_task` in a real checkout. Confirm the response has
-   `shared_workspace: false` and the expected `project_root`.
+4. Call `memory_begin_task` in a real checkout. The compact response starts with
+   `# amom:<project>` and is not a shared-workspace warning. Pass
+   `response_format="json"` if you need to assert `shared_workspace: false` and
+   the expected `project_root` explicitly.
 5. If a client reports the shared workspace, determine whether it implements
    MCP workspace roots. If not, pin the checkout for that client with
    `--root` in its server arguments or `AMOM_PROJECT_ROOT` in its environment.

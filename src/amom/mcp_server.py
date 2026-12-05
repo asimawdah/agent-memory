@@ -16,6 +16,7 @@ from .config import allow_unsafe_root, is_shared_workspace, is_unsafe_project_ro
 from .database import Database
 from .indexer import index_project
 from .projects import ProjectResolver, ResolvedProject
+from .render import normalize_format, render_context, render_recall, render_search
 from .retrieval import (
     forget_memory,
     get_context,
@@ -28,6 +29,14 @@ from .structure import get_structure, structure_from_index, structure_summary
 from .watcher import watch_project
 
 logger = logging.getLogger(__name__)
+
+# Compact responses deliberately use smaller snippets than the library
+# defaults.  The renderer enforces a second, hard character budget.
+_COMPACT_SNIPPET_CHARS = 320
+_COMPACT_MEMORY_CHARS = 260
+_COMPACT_LINES = 6
+_JSON_SNIPPET_CHARS = 900
+_JSON_LINES = 12
 
 
 class IndexCoordinator:
@@ -150,10 +159,12 @@ def build_server(
         instructions=(
             "Local project memory. Call memory_begin_task at the start of every "
             "coding task and memory_finish_task at the end of every meaningful "
-            "task. If a tool reports the shared workspace or the wrong project, "
-            "call memory_use_project with the absolute checkout path once, then "
-            "continue. Never save secrets, credentials, personal data, or "
-            "transient narration."
+            "task. Retrieval tools return compact text by default; use "
+            "response_format='locations' for paths and lines only, or 'json' "
+            "only for programmatic access. If a tool reports the shared "
+            "workspace or the wrong project, call memory_use_project with the "
+            "absolute checkout path once, then continue. Never save secrets, "
+            "credentials, personal data, or transient narration."
         ),
     )
 
@@ -181,16 +192,23 @@ def build_server(
     async def memory_begin_task(
         query: str = "",
         ctx: Context | None = None,
-        max_tokens: int = 2000,
-        limit: int = 8,
+        max_tokens: int = 1500,
+        limit: int = 6,
         include_content: bool = False,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """START EVERY coding task here. Detect the active project, register it if new, refresh the index incrementally, and return a compact context pack: structure, relevant snippets, symbols, dependencies, memories, and recent history. Pass a short task query, or omit it to receive structure and recent context only."""
+    ) -> Any:
+        """START EVERY coding task here. Detect the active project, register it if new, refresh the index incrementally, and return a compact context pack: structure, relevant snippets, symbols, dependencies, memories, and recent history. Pass a short task query, or omit it to receive structure and recent context only. response_format: compact (default, smallest), locations (paths and lines only), or json (full structured payload)."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
         )
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
         context = get_context(
             database,
             resolved.root,
@@ -198,8 +216,17 @@ def build_server(
             max_tokens=max_tokens,
             limit=limit,
             include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
         )
-        return _project_payload(resolved, **context)
+        payload = _project_payload(resolved, **context)
+        if format_value == "json":
+            return payload
+        return render_context(
+            payload,
+            detail=format_value,
+            max_chars=max(800, max_tokens * 4),
+        )
 
     @server.tool()
     async def memory_finish_task(
@@ -254,16 +281,23 @@ def build_server(
     async def memory_get_context(
         query: str,
         ctx: Context | None = None,
-        max_tokens: int = 2000,
-        limit: int = 8,
+        max_tokens: int = 1500,
+        limit: int = 6,
         include_content: bool = False,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """Retrieve a compact context pack for a focused follow-up lookup. Snippets and memories are trimmed to the token budget; set include_content=true only when the full indexed chunk is required."""
+    ) -> Any:
+        """Retrieve a compact context pack for a focused follow-up lookup. Snippets and memories are trimmed to the token budget; set include_content=true only when the full indexed chunk is required. response_format: compact (default), locations, or json."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
         )
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
         context = get_context(
             database,
             resolved.root,
@@ -271,32 +305,51 @@ def build_server(
             max_tokens=max_tokens,
             limit=limit,
             include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
         )
-        return _project_payload(resolved, **context)
+        payload = _project_payload(resolved, **context)
+        if format_value == "json":
+            return payload
+        return render_context(
+            payload,
+            detail=format_value,
+            max_chars=max(800, max_tokens * 4),
+        )
 
     @server.tool()
     async def memory_search_code(
         query: str,
         ctx: Context | None = None,
-        limit: int = 8,
+        limit: int = 5,
         include_content: bool = False,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """Search indexed code and symbols. Returns match-centred snippets with exact line ranges by default."""
+    ) -> Any:
+        """Search indexed code and symbols. Returns match-centred snippets with exact line ranges by default. response_format: compact (default), locations (paths and lines only), or json."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
         )
-        return _project_payload(
-            resolved,
-            **search_code(
-                database,
-                resolved.root,
-                query,
-                limit,
-                include_content=include_content,
-            ),
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
+        result = search_code(
+            database,
+            resolved.root,
+            query,
+            limit,
+            include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
         )
+        payload = _project_payload(resolved, **result)
+        if format_value == "json":
+            return payload
+        return render_search(payload, detail=format_value)
 
     @server.tool()
     async def memory_remember(
@@ -385,47 +438,77 @@ def build_server(
     async def memory_recall(
         query: str,
         ctx: Context | None = None,
-        limit: int = 8,
-        max_chars: int = 600,
+        limit: int = 5,
+        max_chars: int = 260,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """Find previous decisions, lessons, and other saved memories. Ranking favors durable categories, freshness, and frequently recalled facts."""
+    ) -> Any:
+        """Find previous decisions, lessons, and other saved memories. Ranking favors durable categories, freshness, and frequently recalled facts. response_format: compact (default), locations, or json."""
         resolved = await resolve(project_root, ctx)
+        format_value = normalize_format(response_format)
         memories = search_memories(
-            database, query, resolved.root, limit, max_chars=max_chars
+            database,
+            query,
+            resolved.root,
+            limit,
+            max_chars=max_chars if format_value != "json" else max(max_chars, 600),
         )
-        return _project_payload(resolved, memories=memories, count=len(memories))
+        payload = _project_payload(resolved, memories=memories, count=len(memories))
+        if format_value == "json":
+            return payload
+        return render_recall(
+            memories,
+            project=resolved.project.get("name"),
+            detail=format_value,
+            warning=payload.get("warning"),
+        )
 
     @server.tool()
     async def memory_search(
         query: str,
         ctx: Context | None = None,
-        limit: int = 6,
+        limit: int = 5,
         include_content: bool = False,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """One compact search across code, symbols, and memories. Prefer this over separate calls when you need a quick answer without a full context pack."""
+    ) -> Any:
+        """One compact search across code, symbols, and memories. Prefer this over separate calls when you need a quick answer without a full context pack. response_format: compact (default), locations (paths and lines only), or json."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
         )
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
         code = search_code(
             database,
             resolved.root,
             query,
             limit,
             include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
         )
         memories = search_memories(
-            database, query, resolved.root, limit, max_chars=500
+            database,
+            query,
+            resolved.root,
+            limit,
+            max_chars=_COMPACT_MEMORY_CHARS if compact else 600,
         )
-        return _project_payload(
+        payload = _project_payload(
             resolved,
             files=code["files"],
             symbols=code["symbols"],
             memories=memories,
             returned=len(code["files"]) + len(code["symbols"]) + len(memories),
         )
+        if format_value == "json":
+            return payload
+        return render_search(payload, detail=format_value)
 
     @server.tool()
     async def memory_project_structure(

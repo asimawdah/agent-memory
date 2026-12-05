@@ -32,8 +32,42 @@ def roots_callback(*projects: Path):
     return callback
 
 
-async def call(session, name: str, arguments: dict | None = None):
+_RETRIEVAL_TOOLS = {
+    "memory_begin_task",
+    "memory_get_context",
+    "memory_search",
+    "memory_search_code",
+    "memory_recall",
+}
+
+
+async def raw_call(session, name: str, arguments: dict | None = None):
+    """Call a tool without injecting a response format."""
     result = await session.call_tool(name, arguments or {})
+    text = "".join(
+        block.text for block in result.content if getattr(block, "type", "") == "text"
+    )
+    return result.isError, text
+
+
+async def call(
+    session,
+    name: str,
+    arguments: dict | None = None,
+    *,
+    response_format: str | None = None,
+):
+    """Call a tool, defaulting retrieval tools to JSON for structural assertions.
+
+    Compact text is the production default; tests that inspect fields opt into
+    JSON explicitly, while the compact-output tests use ``response_format``.
+    """
+    args = dict(arguments or {})
+    if response_format is not None:
+        args["response_format"] = response_format
+    elif name in _RETRIEVAL_TOOLS:
+        args.setdefault("response_format", "json")
+    result = await session.call_tool(name, args)
     text = "".join(
         block.text for block in result.content if getattr(block, "type", "") == "text"
     )
@@ -364,6 +398,81 @@ def test_invalid_tool_arguments_surface_as_errors(tmp_path: Path):
 
     try:
         run_session(runtime, None, scenario)
+    finally:
+        runtime.close()
+
+
+def test_retrieval_tools_default_to_compact_text_and_offer_locations(
+    tmp_path: Path,
+):
+    project = make_project(tmp_path / "project", "CatalogService")
+    database = Database(tmp_path / "memory.sqlite3")
+    runtime = build_server(database=database, root=project, watch=False)
+
+    async def scenario(session):
+        error, remembered, _ = await call(
+            session,
+            "memory_remember",
+            {
+                "content": "CatalogService owns the catalog boundary.",
+                "category": "architecture",
+            },
+        )
+        assert error is False
+        memory_id = remembered["memory"]["id"]
+
+        error, compact = await raw_call(
+            session, "memory_search", {"query": "CatalogService"}
+        )
+        assert error is False
+        assert compact.startswith("# amom:")
+        assert "F src/service.py:" in compact
+        assert f"M #{memory_id} architecture" in compact
+        assert '"snippet"' not in compact
+
+        error, json_text = await raw_call(
+            session,
+            "memory_search",
+            {"query": "CatalogService", "response_format": "json"},
+        )
+        assert error is False
+        assert json.loads(json_text)["files"]
+        assert len(compact) < len(json_text) * 0.65
+
+        error, locations = await raw_call(
+            session,
+            "memory_search_code",
+            {"query": "CatalogService", "response_format": "locations"},
+        )
+        assert error is False
+        assert "F src/service.py:" in locations
+        assert "class CatalogService" not in locations
+
+        error, started = await raw_call(
+            session, "memory_begin_task", {"query": "CatalogService"}
+        )
+        assert error is False
+        assert started.startswith("# amom:")
+        assert "q: CatalogService" in started
+        assert "python:1" in started
+
+        error, recalled = await raw_call(
+            session, "memory_recall", {"query": "catalog boundary"}
+        )
+        assert error is False
+        assert recalled.startswith("# amom:")
+        assert f"M #{memory_id} architecture" in recalled
+
+        error, rejected = await raw_call(
+            session,
+            "memory_search",
+            {"query": "CatalogService", "response_format": "verbose"},
+        )
+        assert error is True
+        assert "Unknown response format" in rejected
+
+    try:
+        run_session(runtime, roots_callback(project), scenario)
     finally:
         runtime.close()
 

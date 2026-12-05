@@ -87,9 +87,10 @@ Then run `amom doctor` and confirm `mcp_available: true`.
 
 ## The agent reports the shared workspace
 
-A response with `shared_workspace: true` means Amom could not determine a real
-checkout and fell back to its installer workspace. The response includes a
-warning and the shared workspace is never indexed automatically.
+A compact response that starts with a `!` warning about the shared workspace —
+or `shared_workspace: true` in `response_format="json"` — means Amom could not
+determine a real checkout and fell back to its installer workspace. The response
+includes a warning and the shared workspace is never indexed automatically.
 
 Fix it in one of these ways:
 

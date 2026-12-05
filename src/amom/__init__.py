@@ -2,6 +2,7 @@
 
 from .database import Database
 from .indexer import index_project
+from .render import render_context, render_recall, render_search
 from .retrieval import (
     forget_memory,
     get_context,
@@ -18,7 +19,7 @@ from .structure import (
     structure_summary,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "Database",
@@ -29,6 +30,9 @@ __all__ = [
     "index_project",
     "prune_memories",
     "remember",
+    "render_context",
+    "render_recall",
+    "render_search",
     "save_structure",
     "search_code",
     "search_memories",

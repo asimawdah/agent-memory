@@ -6,6 +6,48 @@ All notable changes to Amom are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
+### Added
+
+- Compact plain-text responses for `memory_begin_task`, `memory_get_context`,
+  `memory_search`, `memory_search_code`, and `memory_recall`. They are the new
+  MCP default and remove JSON key, punctuation, and repeated project metadata
+  from the agent's context.
+- `response_format="locations"` returns only paths, exact line ranges, symbol
+  locations, and short memory identifiers. It is the cheapest useful format
+  when an agent already knows what to open.
+- `response_format="json"` keeps the previous structured payload for
+  programmatic clients and tests.
+- `amom search`, `amom context`, and `amom recall` accept
+  `--format {json,compact,locations}`.
+- Hard character budgets in the new `render.py` module. A response cannot grow
+  with repository size or memory length.
+- `max_lines` on code search and context packs, separate from the character
+  limit.
+
+### Changed
+
+- MCP retrieval defaults are smaller: quick search returns 5 results per
+  category, context packs default to 1,500 estimated tokens, compact snippets
+  are 6 lines / 320 characters, and compact memories are 260 characters.
+- `include_content=true` forces the JSON payload so an explicit request for a
+  full chunk is never silently truncated by the compact renderer.
+- MCP retrieval tools now return text by default. Pass
+  `response_format="json"` for the previous structured response.
+
+### Performance
+
+Measured with `python benchmarks/token_efficiency.py` on a synthetic 9-file
+project:
+
+| Call | JSON | Compact | Locations |
+| --- | ---: | ---: | ---: |
+| `memory_search` | 6,739 chars / ~1,685 tokens | 1,610 / ~403 (76% fewer) | 657 / ~165 (90% fewer) |
+| `memory_begin_task` | 7,613 / ~1,904 | 1,712 / ~428 (78% fewer) | 1,099 / ~275 (86% fewer) |
+
+The CLI renders the same compact text; `--format json` preserves the old shape.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
@@ -116,5 +158,6 @@ All notable changes to Amom are documented here. The format is based on
 Initial public baseline: local SQLite project memory, incremental code
 indexing, FTS5 code and memory search, CLI, MCP server, and the initial README.
 
-[Unreleased]: https://github.com/asimawdah/amom/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/asimawdah/amom/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/asimawdah/amom/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/asimawdah/amom/compare/v0.1.0...v0.2.0

@@ -207,6 +207,106 @@ def test_cli_context_and_search(tmp_path: Path, capsys):
     assert parse(out)["symbols"]
 
 
+def test_cli_search_context_and_recall_support_token_efficient_formats(
+    tmp_path: Path, capsys
+):
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "auth.py").write_text(
+        "class AuthService:\n    def login(self):\n        return 'token'\n",
+        encoding="utf-8",
+    )
+    (project / "README.md").write_text("# Auth demo\n", encoding="utf-8")
+    database = tmp_path / "db.sqlite3"
+    invoke(["index", "--root", str(project), "--db", str(database)], capsys)
+    invoke(
+        [
+            "remember",
+            "AuthService uses short-lived tokens.",
+            "--category",
+            "decision",
+            "--root",
+            str(project),
+            "--db",
+            str(database),
+        ],
+        capsys,
+    )
+
+    code, compact, _ = invoke(
+        [
+            "search",
+            "AuthService",
+            "--root",
+            str(project),
+            "--format",
+            "compact",
+            "--db",
+            str(database),
+        ],
+        capsys,
+    )
+    assert code == 0
+    assert compact.startswith("# amom:")
+    assert "F src/auth.py:" in compact
+    assert "M #" in compact
+    assert '"files"' not in compact
+
+    code, locations, _ = invoke(
+        [
+            "search",
+            "AuthService",
+            "--root",
+            str(project),
+            "--format",
+            "locations",
+            "--db",
+            str(database),
+        ],
+        capsys,
+    )
+    assert code == 0
+    assert "F src/auth.py:" in locations
+    assert "return 'token'" not in locations
+    assert len(locations) < len(compact)
+
+    code, context, _ = invoke(
+        [
+            "context",
+            "AuthService",
+            "--root",
+            str(project),
+            "--format",
+            "compact",
+            "--db",
+            str(database),
+        ],
+        capsys,
+    )
+    assert code == 0
+    assert context.startswith("# amom:")
+    assert "q: AuthService" in context
+    assert "entry:" in context
+
+    code, recalled, _ = invoke(
+        [
+            "recall",
+            "tokens",
+            "--root",
+            str(project),
+            "--format",
+            "compact",
+            "--db",
+            str(database),
+        ],
+        capsys,
+    )
+    assert code == 0
+    assert recalled.startswith("# amom:")
+    assert "M #" in recalled
+    assert "short-lived tokens" in recalled
+
+
 def test_cli_search_auto_creates_project_structure_and_history(tmp_path: Path, capsys):
     project = tmp_path / "auto-project"
     (project / "src").mkdir(parents=True)

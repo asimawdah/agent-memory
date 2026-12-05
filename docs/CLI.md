@@ -124,12 +124,22 @@ amom search "login flow" --include-content
 | --- | --- | --- |
 | `--limit N` | `8` | Maximum results per category. |
 | `--max-chars N` | `900` | Snippet or memory character limit. |
-| `--include-content` | off | Return the full indexed chunk instead of a snippet. |
+| `--include-content` | off | Return the full indexed chunk instead of a snippet. Forces JSON output. |
+| `--format` | `json` | `json`, `compact` text, or `locations` (paths and lines only). |
 
-Each file hit includes `path`, `language`, `start_line`, `end_line`, `snippet`,
-and `score`. Each symbol hit includes `name`, `qualified_name`, `kind`, `path`,
-line range, and `signature`. The response also contains `memories` with compact
-memory records.
+JSON mode returns each file hit with `path`, `language`, `start_line`,
+`end_line`, `snippet`, and `score`, each symbol with `name`, `qualified_name`,
+`kind`, `path`, line range, and `signature`, and `memories` with compact memory
+records.
+
+`--format compact` returns the same evidence as short text lines and is usually
+60–70% smaller. `--format locations` drops snippets and returns only paths,
+ranges, symbol locations, and memory identifiers; it is the cheapest option.
+
+```bash
+amom search "token validation" --format compact
+amom search "token validation" --format locations
+```
 
 Prefer this command when you want a quick answer. Use `context` when you want a
 single token-budgeted pack.
@@ -149,10 +159,17 @@ amom context "database migration" --max-tokens 1200 --limit 5
 | `--max-tokens N` | `2000` | Approximate output budget (4 characters per token). |
 | `--limit N` | `8` | Maximum code, symbol, and memory results. |
 | `--max-chars N` | `900` | Snippet or memory character limit. |
-| `--include-content` | off | Return full chunks instead of snippets. |
+| `--include-content` | off | Return full chunks instead of snippets. Forces JSON output. |
+| `--format` | `json` | `json`, `compact` text, or `locations` (paths and lines only). |
 
-The `limits` object reports `estimated_chars`, `estimated_tokens`, and
-`truncated`. Sections are removed from the end of the pack until it fits.
+In JSON mode the `limits` object reports `estimated_chars`, `estimated_tokens`,
+and `truncated`; sections are removed from the end of the pack until it fits.
+`--format compact` renders the same pack as short text with a hard character
+budget. `--format locations` drops snippets entirely.
+
+```bash
+amom context "login flow" --format compact --max-tokens 1200
+```
 
 ### `amom remember CONTENT`
 
@@ -188,10 +205,16 @@ amom recall "build tool" --limit 5 --max-chars 300
 | --- | --- | --- |
 | `--limit N` | `8` | Maximum memories. |
 | `--max-chars N` | `600` | Trim each memory body. |
+| `--format` | `json` | `json`, `compact` text, or `locations` (identifiers only). |
 
 Ranking combines FTS relevance, freshness, category importance, and recall
 frequency. Recalled memories increment an access counter, which is a weak
 positive signal and not a popularity contest.
+
+```bash
+amom recall "token validation" --format compact
+amom recall "token validation" --format locations
+```
 
 ### `amom update MEMORY_ID CONTENT`
 

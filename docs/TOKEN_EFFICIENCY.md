@@ -12,39 +12,61 @@ Amom does not call a model to summarize or embed content. All ranking and
 trimming are deterministic and local. That keeps results reproducible and avoids
 turning retrieval into another token expense.
 
+## Compact responses by default
+
+An MCP client reads text, not a Python object. Serializing a result as JSON
+spends tokens on key names, braces, quotes, and repeated project metadata before
+the agent sees any evidence. The five retrieval tools therefore return compact
+plain text by default:
+
+```text
+# amom:checkout · 5f 5s 2m
+F src/auth/service.py:42-49
+def validate_token(token):
+    claims = decode(token)
+    return claims
+S validate_token function src/auth/service.py:42 · def validate_token(self, token: str) -> Claims:
+M #41 decision 2026-12-05: Tokens are validated in middleware.
+```
+
+Prefixes are stable and cheap to read: `F` file, `S` symbol, `M` memory,
+`D` dependency, `E` event, `!` warning. The header carries the project name and
+result counts. Every renderer has a hard character budget, so a response cannot
+grow with repository size, match count, or memory length.
+
+`response_format="locations"` is the cheapest useful mode. It returns only
+coordinates and identifiers:
+
+```text
+# amom:checkout · 5f 5s 2m
+F src/auth/service.py:42-55
+S validate_token function src/auth/service.py:42
+M #41 decision: Tokens are validated in middleware.
+```
+
+Measured with `python benchmarks/token_efficiency.py` on a synthetic 9-file
+project:
+
+| Call | JSON | Compact | Locations |
+| --- | ---: | ---: | ---: |
+| `memory_search` | 6,739 chars / ~1,685 tokens | 1,610 / ~403 (76% fewer) | 657 / ~165 (90% fewer) |
+| `memory_begin_task` | 7,613 / ~1,904 | 1,712 / ~428 (78% fewer) | 1,099 / ~275 (86% fewer) |
+
+`response_format="json"` remains available for programmatic clients. The CLI
+exposes the same choice as `--format compact|locations|json`.
+
 ## The retrieval contract
 
 Every successful code result carries enough information to act without reading
-the file:
+the file: a relative path, an exact line range, and a small snippet centred on
+the match. The agent can open exactly those lines, or ask a narrower follow-up.
+It does not need to read `service.py` end to end to learn where validation
+lives.
 
-```json
-{
-  "path": "src/auth/service.py",
-  "language": "python",
-  "start_line": 42,
-  "end_line": 55,
-  "snippet": "def validate_token(token):\n    ...",
-  "score": 12.4
-}
-```
-
-The agent can open exactly lines 42–55, or ask a narrower follow-up. It does not
-need to read `service.py` end to end to learn where validation lives.
-
-Symbol results are even smaller:
-
-```json
-{
-  "name": "validate_token",
-  "qualified_name": "AuthService.validate_token",
-  "kind": "function",
-  "path": "src/auth/service.py",
-  "start_line": 42,
-  "end_line": 55,
-  "signature": "def validate_token(self, token: str) -> Claims:",
-  "score": 16.1
-}
-```
+Compact mode uses up to 6 lines and 320 characters per file hit. JSON mode uses
+up to 12 lines and 900 characters and adds `language`, `score`, and the full
+envelope fields. Symbol results carry the qualified name, kind, path, line, and
+a short signature in compact mode; JSON mode adds the end line and score.
 
 ## Query analysis
 
@@ -104,8 +126,9 @@ a stale status update even when both match the query. Recalled memories incremen
 an access counter, but the boost is capped so popular memories cannot drown out
 a better textual match.
 
-Ranked memories are trimmed to 600 characters by default. A memory that was
-trimmed reports `content_truncated: true`.
+Ranked memories are trimmed to 260 characters in compact responses and 600
+characters in JSON responses. A memory that was trimmed reports
+`content_truncated: true` in JSON mode; compact mode marks the cut with `…`.
 
 ## Snippets
 
@@ -115,15 +138,20 @@ thousands of tokens before the agent has learned anything precise.
 For each matching chunk, Amom finds the first line containing a query term and
 returns a window around it:
 
-- up to 14 lines by default;
-- up to 900 characters by default;
+- compact MCP responses: up to 6 lines and 320 characters;
+- JSON and library responses: up to 12 lines and 900 characters;
 - the window is centred with roughly one third of the lines before the match;
 - the exact `start_line` and `end_line` are returned;
 - `include_content: true` returns the full chunk and its chunk line range when
   the caller explicitly needs it.
 
-Memory snippets use a smaller default: 600 characters for recall, 500 for the
-combined `memory_search` tool, and the CLI's `--max-chars` value for search.
+The renderer can trim a snippet again to satisfy the response budget. The
+reported end line is recomputed from the text that was actually sent, so the
+range always matches the evidence.
+
+Memory snippets are similarly bounded: 260 characters in compact MCP
+responses, 600 in JSON and library responses, and the CLI's `--max-chars` value
+when explicitly set.
 
 ## Context packs
 
@@ -139,18 +167,27 @@ object containing:
 - a short usage hint;
 - budget metadata.
 
-The pack is serialized to JSON and compared with `max_tokens × 4` characters.
-When it is too large, Amom removes material deterministically:
+For JSON responses the pack is serialized and compared with
+`max_tokens × 4` characters. When it is too large, Amom removes material
+deterministically:
 
 1. dependency edges that no longer connect two retained files;
 2. the largest remaining item among files, memories, symbols, dependencies, and
    recent events, one at a time;
 3. any remaining disconnected dependencies.
 
-The response reports `estimated_chars`, `estimated_tokens`, and `truncated`.
+Compact responses use the same pack, then a second text renderer enforces its
+own hard character budget (`max_tokens × 4`, with a floor of 800 characters).
+It adds sections in priority order — header, query, files, symbols, memories,
+dependencies, events — and stops with a trailing `…` when the budget is full.
+The JSON response reports `estimated_chars`, `estimated_tokens`, and
+`truncated`.
+
 This is a guardrail, not an exact tokenizer. Four characters per token is a
 reasonable estimate for English and source code, but it can undercount dense
-punctuation, CJK text, or generated code.
+punctuation, CJK text, or generated code. The measured reductions above are
+character counts from real responses, so they are directly comparable between
+formats.
 
 ## Structure snapshots
 

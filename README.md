@@ -45,8 +45,8 @@ The [agent setup guide](docs/AGENT_SETUP_PROMPT.md) explains how to configure su
 
 - **Stop re-discovering the same project.** Decisions, conventions, root causes,
   and unresolved work survive context resets and are shared across agents.
-- **Spend tokens on evidence, not noise.** Search returns match-centred snippets
-  with exact line ranges; context packs are pruned to a configurable budget.
+- **Spend tokens on evidence, not noise.** Search returns compact plain text by
+  default: a path, an exact line range, and a six-line snippet. JSON is opt-in.
 - **Keep projects separate.** Code and memories are project-scoped by default.
   Only explicitly global memories cross project boundaries.
 - **Start from zero configuration.** Point a search, context, or memory command
@@ -117,10 +117,10 @@ and returns orientation context. You can also drive it directly:
 
 ```bash
 amom init                 # register, index, save structure/history
-amom search AuthService   # compact code + symbol results
-amom context "login flow" --max-tokens 1500
+amom search AuthService --format compact
+amom context "login flow" --max-tokens 1500 --format compact
 amom remember "Tokens are validated in middleware." --category architecture
-amom recall token validation
+amom recall token validation --format locations   # cheapest
 ```
 
 ## How it works
@@ -240,19 +240,27 @@ recommended usage.
 Amom is built to reduce the two largest sources of agent token waste: reading
 whole files and re-discovering context that was already learned.
 
+- MCP retrieval returns plain text, not JSON, by default. On the reproducible
+  benchmark, `memory_search` is 76% smaller than the structured payload;
+  `response_format="locations"` is 90% smaller because it returns only paths and
+  line ranges. Run `python benchmarks/token_efficiency.py` to verify it.
 - Queries are analyzed into exact identifiers plus camelCase/snake_case parts;
   common stopwords are removed.
 - Results are ranked with BM25, path matches, symbol-name matches, category
   importance, freshness, and recall frequency.
-- Code hits default to a small window around the first matching line (14 lines,
-  900 characters), with exact line ranges.
-- Memory hits are trimmed (600 characters by default) and can be shortened
-  further with `max_chars`.
+- Compact code hits are six lines / 320 characters around the first match, with
+  exact line ranges. JSON mode keeps the larger 12-line / 900-character window.
+- Compact memories are 260 characters; JSON mode keeps 600.
 - `memory_begin_task` starts with a structure summary and recent history, so the
   agent does not walk the repository to learn its shape.
-- Context packs accept `max_tokens` and are pruned deterministically; the
-  response reports estimated size and whether anything was truncated.
+- Every compact response has a hard character budget, and context packs accept
+  `max_tokens`; the renderer stops at the budget instead of returning noise.
 - Near-duplicate memories merge, and `amom prune` previews stale low-value notes.
+
+```bash
+amom search "token validation" --format compact
+amom search "token validation" --format locations   # cheapest
+```
 
 See [TOKEN_EFFICIENCY.md](docs/TOKEN_EFFICIENCY.md) for the full strategy and
 tuning guidance.
