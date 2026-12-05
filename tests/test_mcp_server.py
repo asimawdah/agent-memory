@@ -32,8 +32,42 @@ def roots_callback(*projects: Path):
     return callback
 
 
-async def call(session, name: str, arguments: dict | None = None):
+_RETRIEVAL_TOOLS = {
+    "memory_begin_task",
+    "memory_get_context",
+    "memory_search",
+    "memory_search_code",
+    "memory_recall",
+}
+
+
+async def raw_call(session, name: str, arguments: dict | None = None):
+    """Call a tool without injecting a response format."""
     result = await session.call_tool(name, arguments or {})
+    text = "".join(
+        block.text for block in result.content if getattr(block, "type", "") == "text"
+    )
+    return result.isError, text
+
+
+async def call(
+    session,
+    name: str,
+    arguments: dict | None = None,
+    *,
+    response_format: str | None = None,
+):
+    """Call a tool, defaulting retrieval tools to JSON for structural assertions.
+
+    Compact text is the production default; tests that inspect fields opt into
+    JSON explicitly, while the compact-output tests use ``response_format``.
+    """
+    args = dict(arguments or {})
+    if response_format is not None:
+        args["response_format"] = response_format
+    elif name in _RETRIEVAL_TOOLS:
+        args.setdefault("response_format", "json")
+    result = await session.call_tool(name, args)
     text = "".join(
         block.text for block in result.content if getattr(block, "type", "") == "text"
     )
@@ -364,5 +398,230 @@ def test_invalid_tool_arguments_surface_as_errors(tmp_path: Path):
 
     try:
         run_session(runtime, None, scenario)
+    finally:
+        runtime.close()
+
+
+def test_retrieval_tools_default_to_compact_text_and_offer_locations(
+    tmp_path: Path,
+):
+    project = make_project(tmp_path / "project", "CatalogService")
+    database = Database(tmp_path / "memory.sqlite3")
+    runtime = build_server(database=database, root=project, watch=False)
+
+    async def scenario(session):
+        error, remembered, _ = await call(
+            session,
+            "memory_remember",
+            {
+                "content": "CatalogService owns the catalog boundary.",
+                "category": "architecture",
+            },
+        )
+        assert error is False
+        memory_id = remembered["memory"]["id"]
+
+        error, compact = await raw_call(
+            session, "memory_search", {"query": "CatalogService"}
+        )
+        assert error is False
+        assert compact.startswith("# amom:")
+        assert "F src/service.py:" in compact
+        assert f"M #{memory_id} architecture" in compact
+        assert '"snippet"' not in compact
+
+        error, json_text = await raw_call(
+            session,
+            "memory_search",
+            {"query": "CatalogService", "response_format": "json"},
+        )
+        assert error is False
+        assert json.loads(json_text)["files"]
+        assert len(compact) < len(json_text) * 0.65
+
+        error, locations = await raw_call(
+            session,
+            "memory_search_code",
+            {"query": "CatalogService", "response_format": "locations"},
+        )
+        assert error is False
+        assert "F src/service.py:" in locations
+        assert "class CatalogService" not in locations
+
+        error, started = await raw_call(
+            session, "memory_begin_task", {"query": "CatalogService"}
+        )
+        assert error is False
+        assert started.startswith("# amom:")
+        assert "q: CatalogService" in started
+        assert "python:1" in started
+
+        error, recalled = await raw_call(
+            session, "memory_recall", {"query": "catalog boundary"}
+        )
+        assert error is False
+        assert recalled.startswith("# amom:")
+        assert f"M #{memory_id} architecture" in recalled
+
+        error, rejected = await raw_call(
+            session,
+            "memory_search",
+            {"query": "CatalogService", "response_format": "verbose"},
+        )
+        assert error is True
+        assert "Unknown response format" in rejected
+
+    try:
+        run_session(runtime, roots_callback(project), scenario)
+    finally:
+        runtime.close()
+
+
+def test_extended_task_tools_expose_structure_history_and_compact_search(
+    tmp_path: Path,
+):
+    project = make_project(tmp_path / "project", "CatalogService")
+    database = Database(tmp_path / "memory.sqlite3")
+    runtime = build_server(database=database, root=project, watch=False)
+
+    async def scenario(session):
+        # An empty query is valid and returns orientation context instead of
+        # forcing the agent to invent a search phrase before looking around.
+        error, started, _ = await call(session, "memory_begin_task")
+        assert error is False
+        assert started["structure"]["file_count"] == 1
+        assert started["structure"]["languages"]["python"]["files"] == 1
+        assert started["files"] == []
+        assert started["recent_events"]
+
+        error, remembered, _ = await call(
+            session,
+            "memory_remember",
+            {
+                "content": "CatalogService uses the repository boundary.",
+                "category": "architecture",
+                "tags": ["catalog", "boundary"],
+                "importance": 0.95,
+            },
+        )
+        assert error is False
+        assert remembered["memory"]["tags"] == ["catalog", "boundary"]
+        assert remembered["memory"]["importance"] >= 0.9
+
+        error, search, _ = await call(
+            session, "memory_search", {"query": "CatalogService"}
+        )
+        assert error is False
+        assert search["files"]
+        assert search["symbols"]
+        assert search["memories"]
+        assert search["returned"] == (
+            len(search["files"]) + len(search["symbols"]) + len(search["memories"])
+        )
+
+        error, structure, _ = await call(
+            session, "memory_project_structure", {"include_tree": True}
+        )
+        assert error is False
+        assert structure["registered"] is True
+        assert structure["structure"]["file_count"] == 1
+        assert any("src/service.py" in line for line in structure["structure"]["tree"])
+
+        error, history, _ = await call(session, "memory_history")
+        assert error is False
+        assert history["registered"] is True
+        kinds = {event["kind"] for event in history["events"]}
+        assert {"project.registered", "index.completed", "structure.saved"} <= kinds
+        assert history["runs"]
+
+        error, status, _ = await call(session, "memory_status")
+        assert error is False
+        assert status["registered"] is True
+        assert status["status"]["memory_stats"]["by_category"]
+        assert status["status"]["structure"]["file_count"] == 1
+        assert status["version"]
+
+    try:
+        run_session(runtime, roots_callback(project), scenario)
+    finally:
+        runtime.close()
+
+
+def test_minimal_defaults_cap_output_and_skip_the_structure_tree(tmp_path: Path):
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    for index in range(6):
+        (project / "src" / f"module_{index}.py").write_text(
+            f"class TokenService{index}:\n"
+            "    def handle(self, token):\n"
+            "        return token\n",
+            encoding="utf-8",
+        )
+    (project / "README.md").write_text("# Token services\n", encoding="utf-8")
+    database = Database(tmp_path / "memory.sqlite3")
+    runtime = build_server(database=database, root=project, watch=False)
+
+    async def scenario(session):
+        for index in range(4):
+            error, _, _ = await call(
+                session,
+                "memory_remember",
+                {
+                    "content": f"Token service boundary rule {index}.",
+                    "category": "architecture",
+                },
+            )
+            assert error is False
+
+        error, compact = await raw_call(
+            session, "memory_begin_task", {"query": "TokenService"}
+        )
+        assert error is False
+        assert compact.startswith("# amom:")
+        assert compact.count("\nF ") <= 3
+        assert compact.count("\nS ") <= 2
+        assert compact.count("\nM ") <= 2
+        assert len(compact) < 1200
+
+        error, search = await raw_call(
+            session, "memory_search", {"query": "TokenService"}
+        )
+        assert error is False
+        assert search.count("\nF ") <= 2
+        assert search.count("\nS ") <= 2
+        assert search.count("\nM ") <= 2
+        assert len(search) < 900
+
+        error, raw_json = await raw_call(
+            session,
+            "memory_search",
+            {"query": "TokenService", "response_format": "json"},
+        )
+        assert error is False
+        payload = json.loads(raw_json)
+        assert len(payload["files"]) <= 2
+        assert len(payload["memories"]) <= 2
+
+        error, raw_context = await raw_call(
+            session,
+            "memory_begin_task",
+            {"query": "TokenService", "response_format": "json"},
+        )
+        assert error is False
+        context = json.loads(raw_context)
+        assert len(context["files"]) <= 3
+        assert len(context["memories"]) <= 3
+
+        error, raw_structure = await raw_call(session, "memory_project_structure")
+        assert error is False
+        structure = json.loads(raw_structure)
+        assert structure["structure"]["tree"] == []
+
+        error, raw_history = await raw_call(session, "memory_history")
+        assert error is False
+        assert len(json.loads(raw_history)["events"]) <= 8
+
+    try:
+        run_session(runtime, roots_callback(project), scenario)
     finally:
         runtime.close()

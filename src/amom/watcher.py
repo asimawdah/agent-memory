@@ -38,10 +38,14 @@ def refresh_if_changed(
     if previous is not None and current == previous:
         return current, None
     if index_lock is None:
-        result = index_project(database, root, max_file_bytes=max_file_bytes)
+        result = index_project(
+            database, root, max_file_bytes=max_file_bytes, trigger="watcher"
+        )
     else:
         with index_lock:
-            result = index_project(database, root, max_file_bytes=max_file_bytes)
+            result = index_project(
+                database, root, max_file_bytes=max_file_bytes, trigger="watcher"
+            )
     return current, result.as_dict()
 
 

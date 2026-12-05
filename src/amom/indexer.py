@@ -23,6 +23,9 @@ from .config import (
 )
 from .database import Database
 from .locks import project_index_lock
+from .structure import save_structure
+
+_IGNORED_DIRECTORY_NAMES = {name.casefold() for name in IGNORED_DIRECTORIES}
 
 SPECIAL_FILE_LANGUAGES = {
     "dockerfile": "dockerfile", "makefile": "makefile", "justfile": "makefile",
@@ -174,23 +177,54 @@ def _extract_imports(text: str, language: str) -> list[tuple[str, int]]:
 
 def _ignored(relative: str, specs: list[tuple[str, GitIgnoreSpec]]) -> bool:
     parts = Path(relative).parts
-    if any(part in IGNORED_DIRECTORIES for part in parts[:-1]):
+    if any(part.casefold() in _IGNORED_DIRECTORY_NAMES for part in parts[:-1]):
         return True
     name = Path(relative).name.lower()
     if name in IGNORED_FILE_NAMES or Path(name).suffix.lower() in IGNORED_SUFFIXES:
         return True
     if name.startswith(".env") and name not in {".env.example", ".env.sample", ".env.template"}:
         return True
-    # A nested ignore file only sees paths beneath its own directory.
+    # Git applies ignore files from the root down; a deeper file can re-include
+    # a path that a parent ignored with ``!pattern``.  Track the last matching
+    # rule instead of treating any parent match as final.
+    ignored = False
     for base, spec in specs:
         local_path = relative if not base else Path(relative).relative_to(base).as_posix()
-        if spec.match_file(local_path):
-            return True
-    return False
+        result = spec.check_file(local_path)
+        if result.include is not None:
+            ignored = bool(result.include)
+    return ignored
+
+
+def _ignored_directory(relative: str, specs: list[tuple[str, GitIgnoreSpec]]) -> bool:
+    """Check a directory before descending into it.
+
+    Pruning ignored directories early is a major performance win on projects
+    with large generated trees; matching files after walking them is too late.
+    """
+    if Path(relative).name.casefold() in _IGNORED_DIRECTORY_NAMES:
+        return True
+    ignored = False
+    for base, spec in specs:
+        local_path = relative if not base else Path(relative).relative_to(base).as_posix()
+        for candidate in (local_path, f"{local_path}/"):
+            result = spec.check_file(candidate)
+            if result.include is not None:
+                ignored = bool(result.include)
+    return ignored
 
 
 def _iter_project_files(root: Path, max_file_bytes: int):
     ignore_specs: dict[str, GitIgnoreSpec] = {}
+    exclude_spec: GitIgnoreSpec | None = None
+    exclude_file = root / ".git" / "info" / "exclude"
+    if exclude_file.is_file():
+        try:
+            exclude_spec = GitIgnoreSpec.from_lines(
+                exclude_file.read_text(encoding="utf-8").splitlines()
+            )
+        except (OSError, UnicodeError):
+            pass
     for current, dirs, filenames in os.walk(root, followlinks=False):
         current_path = Path(current)
         base = "" if current_path == root else current_path.relative_to(root).as_posix()
@@ -204,12 +238,18 @@ def _iter_project_files(root: Path, max_file_bytes: int):
                 pass
         specs = [
             (ignore_base, spec)
-            for ignore_base, spec in ignore_specs.items()
+            for ignore_base, spec in sorted(ignore_specs.items(), key=lambda item: len(item[0]))
             if not ignore_base or base == ignore_base or base.startswith(ignore_base + "/")
         ]
+        if exclude_spec is not None:
+            specs.insert(0, ("", exclude_spec))
         dirs[:] = [
             d for d in dirs
-            if d not in IGNORED_DIRECTORIES and not (current_path / d).is_symlink()
+            if not (current_path / d).is_symlink()
+            and not _ignored_directory(
+                f"{base}/{d}" if base else d,
+                specs,
+            )
         ]
         for filename in filenames:
             file_path = current_path / filename
@@ -281,6 +321,8 @@ def index_project(
     *,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_files: int = DEFAULT_MAX_FILES,
+    trigger: str = "manual",
+    record_history: bool = True,
 ) -> IndexResult:
     """Index a project while holding the shared cross-process project lock."""
     with project_index_lock(database.path, root):
@@ -289,6 +331,8 @@ def index_project(
             root,
             max_file_bytes=max_file_bytes,
             max_files=max_files,
+            trigger=trigger,
+            record_history=record_history,
         )
 
 
@@ -298,6 +342,8 @@ def _index_project(
     *,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_files: int = DEFAULT_MAX_FILES,
+    trigger: str = "manual",
+    record_history: bool = True,
 ) -> IndexResult:
     started = time.perf_counter()
     project_root = Path(root).expanduser().resolve()
@@ -310,7 +356,8 @@ def _index_project(
         known = {
             row["path"]: dict(row)
             for row in connection.execute(
-                "SELECT id, path, sha256, size, mtime_ns FROM files WHERE project_id=?",
+                """SELECT id, path, sha256, size, mtime_ns, line_count
+                   FROM files WHERE project_id=?""",
                 (project["id"],),
             )
         }
@@ -326,6 +373,10 @@ def _index_project(
                 previous
                 and previous["size"] == stat.st_size
                 and previous["mtime_ns"] == stat.st_mtime_ns
+                # A migrated database has line_count=0 for old rows. Read each
+                # non-empty file once to backfill it instead of reporting zero
+                # lines forever.
+                and (previous["line_count"] > 0 or stat.st_size == 0)
             ):
                 # The watcher already uses this cheap metadata check. Reusing it
                 # here keeps task-start retrieval fast on large repositories.
@@ -341,14 +392,22 @@ def _index_project(
                 result.skipped += 1
                 continue
             digest = hashlib.sha256(raw).hexdigest()
+            line_count = len(text.splitlines())
             if previous and previous["sha256"] == digest:
                 # Metadata changed but content did not. Refresh the stored
                 # metadata so the next scan can take the fast path.
                 connection.execute(
                     """UPDATE files
-                       SET language=?, size=?, mtime_ns=?, indexed_at=CURRENT_TIMESTAMP
+                       SET language=?, size=?, mtime_ns=?, line_count=?,
+                           indexed_at=CURRENT_TIMESTAMP
                        WHERE id=?""",
-                    (language, stat.st_size, stat.st_mtime_ns, previous["id"]),
+                    (
+                        language,
+                        stat.st_size,
+                        stat.st_mtime_ns,
+                        line_count,
+                        previous["id"],
+                    ),
                 )
                 result.unchanged += 1
                 continue
@@ -379,15 +438,31 @@ def _index_project(
                 )
                 connection.execute(
                     """UPDATE files SET language=?, sha256=?, size=?, mtime_ns=?,
-                       indexed_at=CURRENT_TIMESTAMP WHERE id=?""",
-                    (language, digest, stat.st_size, stat.st_mtime_ns, file_id),
+                       line_count=?, indexed_at=CURRENT_TIMESTAMP WHERE id=?""",
+                    (
+                        language,
+                        digest,
+                        stat.st_size,
+                        stat.st_mtime_ns,
+                        line_count,
+                        file_id,
+                    ),
                 )
                 result.updated += 1
             else:
                 cursor = connection.execute(
-                    """INSERT INTO files(project_id,path,language,sha256,size,mtime_ns)
-                       VALUES(?,?,?,?,?,?)""",
-                    (project["id"], relative, language, digest, stat.st_size, stat.st_mtime_ns),
+                    """INSERT INTO files(
+                           project_id,path,language,sha256,size,mtime_ns,line_count)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (
+                        project["id"],
+                        relative,
+                        language,
+                        digest,
+                        stat.st_size,
+                        stat.st_mtime_ns,
+                        line_count,
+                    ),
                 )
                 file_id = cursor.lastrowid
                 result.added += 1
@@ -471,4 +546,28 @@ def _index_project(
             (project["id"],),
         )
     result.duration_seconds = round(time.perf_counter() - started, 4)
+    if record_history:
+        database.record_run(project["id"], result.as_dict(), trigger=trigger)
+        changed = bool(result.indexed or result.deleted)
+        if changed or trigger in {"manual", "cli", "mcp"}:
+            summary = (
+                f"Indexed {result.indexed} files "
+                f"(+{result.added} ~{result.updated} -{result.deleted}), "
+                f"{result.symbols} symbols in {result.duration_seconds:.2f}s"
+            )
+            database.record_event(
+                project["id"],
+                "index.completed",
+                summary,
+                detail={
+                    "trigger": trigger,
+                    **{
+                        key: value
+                        for key, value in result.as_dict().items()
+                        if key not in {"project", "project_root"}
+                    },
+                },
+            )
+        if not result.truncated:
+            save_structure(database, project["id"])
     return result

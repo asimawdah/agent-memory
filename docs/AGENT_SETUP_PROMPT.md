@@ -1,113 +1,209 @@
 # Amom — one-time setup prompt
 
-Give this entire prompt to your AI coding agent to configure Amom globally for the agents installed on this device.
+Give this entire prompt to your AI coding agent to configure Amom globally for
+the agents installed on this device.
 
 ---
 
-You are setting up **Amom**, a local-first persistent memory service for AI coding agents.
+You are setting up **Amom**, a local-first persistent project memory service for
+AI coding agents.
 
-Repository: https://github.com/asimawdah/amom
+Repository: <https://github.com/asimawdah/amom>
 
 ## Goal
 
-Set up Amom for every detected AI coding agent on this device, not only the current project or current agent. The developer must not need to run memory commands, maintain memory files, or manually ask agents to remember things.
+Configure Amom at **user/global scope** for every compatible AI coding agent
+installed on this device, not only the current project or the current agent. The
+developer should not need to run memory commands, maintain memory files, or
+repeatedly ask agents to remember things.
 
-## Supported agent installation methods
+## Preferred setup path
 
-Use each agent's native **user/global** MCP setup method. These commands configure the current user's agent profile and deliberately omit `--root`; Amom uses the MCP client's workspace roots to select the active project. They use `uvx` to install/run Amom directly from GitHub; no global Python package installation is required.
+Use the installer whenever possible. It is deterministic, preserves unrelated
+configuration, and knows every supported client format.
 
-### Claude Code
+1. Check whether Amom is already installed:
+
+   ```bash
+   amom --version
+   ```
+
+2. If it is missing, install it with the best available package runner:
+
+   ```bash
+   uv tool install "amom[mcp]"
+   # or
+   pipx install "amom[mcp]"
+   # or
+   python -m pip install --user "amom[mcp]"
+   ```
+
+   If installing from GitHub instead:
+
+   ```bash
+   uv tool install "amom[mcp] @ git+https://github.com/asimawdah/amom.git"
+   ```
+
+   Do not install unrelated packages. Do not modify the application source just
+   to set up the integration.
+
+3. Run diagnostics and install detected agents:
+
+   ```bash
+   amom doctor
+   amom install
+   ```
+
+   `amom install` detects installed clients and writes one `amom` MCP entry to
+   each **user-level** configuration. It deliberately omits `--root` so each
+   client follows its own workspace.
+
+4. If some installed clients were not detected, configure them explicitly:
+
+   ```bash
+   amom install --agent cursor --agent codex
+   amom install --all
+   ```
+
+5. Restart or reload each configured client so it reads the new MCP entry.
+
+6. Verify each client by calling `memory_begin_task` with a short setup query.
+   Confirm `shared_workspace` is `false` and `project_root` is the current
+   checkout. Restarting the client clears any stale project pin.
+
+Use `amom install --dry-run` before writing if you want to inspect the intended
+changes. Use `amom install --list` to see detection and configuration state.
+
+If `amom` is not on the client's `PATH`, configure an absolute command:
 
 ```bash
-claude mcp add --scope user amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp
+amom install --server-command "/absolute/path/to/amom mcp"
 ```
 
-### OpenAI Codex CLI
+If a persistent install is not acceptable, use an ephemeral `uvx` command:
 
 ```bash
-codex mcp add amom -- uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp
+amom install --server-command "uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp"
 ```
 
-### Gemini CLI
+## Supported agents
 
-```bash
-gemini mcp add --scope user amom uvx --from 'amom[mcp] @ git+https://github.com/asimawdah/amom.git' amom mcp
-```
+The installer understands the user-level MCP formats of:
 
-### OpenCode
+Claude Code, OpenAI Codex CLI, Gemini CLI, OpenCode, Cursor, Windsurf, Cline,
+Roo Code, Kilo Code, Continue, Zed, VS Code / GitHub Copilot, Qwen Code,
+Amazon Q Developer, Kiro, Factory Droid, Crush, and Trae.
 
-Configure Amom in OpenCode's user-level configuration file using the format supported by the installed version. Merge the server into the existing MCP settings; do not add it to a project config.
-
-### Cursor
-
-Add this server to Cursor's user-level MCP configuration (typically `~/.cursor/mcp.json`). Merge it into the existing `mcpServers` object; do not overwrite other servers:
+For a client the installer does not support, add the equivalent stdio server
+manually to that client's **user-level** configuration:
 
 ```json
 {
-  "mcpServers": {
-    "amom": {
-      "command": "uvx",
-      "args": [
-        "--from",
-        "amom[mcp] @ git+https://github.com/asimawdah/amom.git",
-        "amom",
-        "mcp"
-      ]
-    }
-  }
+  "command": "/absolute/path/to/amom",
+  "args": ["mcp"]
 }
 ```
 
-### Other MCP-compatible agents (Cline, Continue, Claude Desktop, etc.)
+Format references:
 
-Use the agent's native MCP settings and add the equivalent stdio server entry:
+- Generic JSON clients use `mcpServers`.
+- OpenAI Codex CLI uses `[mcp_servers.amom]` in `~/.codex/config.toml`.
+- OpenCode uses `mcp.servers.amom` with `type: "local"` and a command array.
+- Zed uses `context_servers.amom` with `command: {path, args}`.
+- VS Code uses `servers.amom` with `type: "stdio"`.
+- Continue uses `experimental.modelContextProtocolServers`.
+- Crush uses `mcp.amom` with `type: "stdio"`.
+- Cline, Roo Code, and Kilo Code use `mcpServers` with `disabled` and
+  `autoApprove`.
 
-```json
-{
-  "command": "uvx",
-  "args": [
-    "--from",
-    "amom[mcp] @ git+https://github.com/asimawdah/amom.git",
-    "amom",
-    "mcp"
-  ]
-}
+The client's own native command is also acceptable when it writes user scope.
+For example:
+
+```bash
+claude mcp add --scope user amom -- "$(command -v amom)" mcp
+codex mcp add amom -- "$(command -v amom)" mcp
+gemini mcp add --scope user amom "$(command -v amom)" mcp
 ```
 
-Do not assume every agent supports the same config file or variable syntax. Inspect its current official configuration format before editing.
-
-## Setup requirements
-
-1. Detect all AI coding agents installed on this device (for example Claude Code, Codex, Gemini CLI, OpenCode, Cursor, VS Code, and other MCP-compatible clients). Inspect their supported **user/global** MCP configuration formats and the machine's available Python environment/package runner.
-2. Prefer `uvx`. If it is unavailable, choose the least intrusive supported runner for this machine. Do not ask the developer to type commands. Use your own permitted setup capabilities. Do not install unrelated packages.
-3. Configure Amom at user/global scope in every detected compatible client. Do not configure only the current agent or current repository. Omit `--root` so Amom can follow each MCP client's workspace roots; the shared database uses Amom's default per-user location, not a path inside any repository.
-4. Edit only the correct user-level configuration for each detected agent. Preserve all existing MCP servers, settings, comments, and unrelated configuration. Never replace a whole config with a minimal example and never write project-local MCP configuration for this global setup.
-5. Add Amom's automatic-use instructions to each agent's **user-level/global instruction mechanism** where supported (for example, user-wide `AGENTS.md` for Codex or the agent's global rules/settings). Do not add project instruction files such as repository `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or `.cursor/rules/amom.mdc` for this device-wide setup. If an agent has no user-level instruction mechanism, configure its global MCP server and report that automatic-use instructions must be added separately or cannot be made global for that client.
-6. If the agent cannot configure MCP or install dependencies itself, explain exactly which capability is missing. Do not pretend setup succeeded.
-7. Verify the MCP connection in every configured client. After a client is active, call `memory_begin_task` with a short setup query and inspect `project_root`, `project` and `shared_workspace`. Confirm that workspace detection follows the current checkout; if the client returns the shared workspace, determine whether it supports MCP workspace roots before declaring that client fully configured. Do not hard-code one checkout for a global server.
+Do not assume every client uses the same file or syntax. Inspect its current
+official documentation before editing. Do not overwrite an entire configuration
+file and do not add a project-local MCP entry for a device-wide setup.
 
 ## Required agent behavior
 
-Add concise instructions that make these behaviors mandatory:
+Add concise instructions to each agent's **user-level** instruction mechanism
+where supported. The installer does this automatically where a file is known.
+The behavior must cover:
 
-- At the beginning of every new task, call `memory_begin_task` with a concise description of the task. Read its returned context before exploring the codebase. The first call reconciles the index in a worker thread; this call retrieves relevant memories and code.
-- Verify that the response's `project_root` is the project you are working in and that `shared_workspace` is false. If the response warns about the shared workspace, first confirm that the client exposes workspace roots and that the server was configured without a fixed root. Use `memory_status` to confirm the active project when in doubt.
-- During work, use `memory_get_context`, `memory_search_code`, and `memory_recall` when additional historical or code context is needed. Do not rescan the entire repository when targeted memory retrieval is sufficient.
-- At the end of every meaningful task, call `memory_finish_task`. Save only durable information: architectural decisions, important implementation details, conventions, root causes and fixes, non-obvious pitfalls, and unresolved work.
-- Correct a wrong memory with `memory_update` rather than saving a duplicate contradiction. Delete obsolete memories with `memory_forget`.
-- Save immediately when a durable decision or important discovery is made; do not wait until the end if it may be lost.
-- Never store passwords, API keys, tokens, private keys, secrets, personal data, or raw environment values.
-- Do not save routine narration, speculative conclusions, temporary debugging output, or duplicate facts.
-- Keep project memories project-scoped. Use global scope only for genuinely reusable developer-wide preferences or conventions.
-- Treat retrieved memory as historical evidence, not unquestionable truth. Verify code-sensitive facts against the current source when needed; newer code wins over stale memory.
-- If a task is trivial and produces no reusable knowledge, do not invent memories; still retrieve task context at task start.
+- At the start of every task, call `memory_begin_task` with a concise task
+  description and read the returned context before exploring files.
+- Verify that `project_root` is the project being worked on and that
+  `shared_workspace` is `false`. If not, confirm the client exposes workspace
+  roots and that the server was configured without a fixed root. Use
+  `memory_status` when in doubt, and `memory_use_project` to pin the checkout.
+- During work, use `memory_get_context`, `memory_search`, `memory_search_code`,
+  and `memory_recall` for targeted follow-ups. Do not rescan the whole repository
+  when the index can answer the question.
+- Retrieval tools return compact text by default. Defaults are deliberately
+  minimal: two or three results per category and one 200-character snippet. Run
+  a focused follow-up instead of raising `limit` or `max_tokens` pre-emptively.
+  Use `response_format="locations"` when only paths and line ranges are needed,
+  and `response_format="json"` only when a client must inspect every field.
+- Save durable decisions, implementation details, conventions, root causes,
+  verified fixes, non-obvious pitfalls, and unresolved work immediately with
+  `memory_remember`.
+- Correct wrong memories with `memory_update` instead of adding contradicting
+  duplicates. Delete obsolete memories with `memory_forget`.
+- At the end of every meaningful task, call `memory_finish_task` with a summary
+  and relevant decisions, discoveries, pitfalls, and unresolved work.
+- Never save passwords, API keys, tokens, private keys, secrets, personal data,
+  or raw environment values.
+- Do not save routine narration, speculative conclusions, temporary debugging
+  output, or duplicate facts.
+- Keep memories project-scoped. Use global scope only for genuinely reusable
+  developer-wide preferences or conventions.
+- Treat retrieved memory and code as historical evidence, not authority. Verify
+  code-sensitive facts against the current source; newer code wins.
+- For trivial tasks, still call `memory_begin_task` but do not invent memories.
 
-## Safety and setup validation
+## Setup validation
 
-- Do not expose the database path or memory contents in public output unless asked.
-- Do not add secrets to configuration.
+1. Run `amom doctor --strict` and resolve actionable warnings.
+2. Run `amom install --list` and confirm every detected client is configured.
+3. Start each client and confirm the Amom tools appear.
+4. Call `memory_begin_task` in a real checkout. The compact response starts with
+   `# amom:<project>` and is not a shared-workspace warning. Pass
+   `response_format="json"` if you need to assert `shared_workspace: false` and
+   the expected `project_root` explicitly.
+5. If a client reports the shared workspace, determine whether it implements
+   MCP workspace roots. If not, pin the checkout for that client with
+   `--root` in its server arguments or `AMOM_PROJECT_ROOT` in its environment.
+   Do not leave a user-level server pointed at an unrelated project.
+6. Confirm the client can recall a memory saved by another agent. This proves
+   the shared database is in use.
+
+## Safety
+
+- Do not expose the database path or memory contents in public output unless
+  asked.
+- Do not write secrets into agent configuration or memories.
+- Do not run the installer as `root` unless the environment genuinely requires
+  it.
+- Do not weaken `AMOM_ALLOW_UNSAFE_ROOT` or index a home directory as a
+  shortcut.
 - Do not alter application source code just to install Amom.
-- Verify each MCP configuration using that agent's supported mechanism (for example, list configured MCP servers or inspect MCP status). If a restart/reload is required, tell the developer that the one-time reload is needed.
-- Finish by reporting which installed agents were configured, the user-level files changed, any clients that could not be configured globally, and whether each connection is configured or verified.
+- If a client cannot be configured automatically, explain exactly which
+  capability is missing. Do not pretend setup succeeded.
+
+## Completion report
+
+Finish by reporting:
+
+- which installed agents were configured or verified;
+- the user-level files changed;
+- any clients that could not be configured globally and why;
+- whether `amom doctor` passes;
+- whether `memory_begin_task` returned the correct project in at least one
+  client.
 
 Perform the setup now. Do not merely explain how the developer could do it.

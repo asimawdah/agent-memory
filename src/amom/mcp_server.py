@@ -11,10 +11,12 @@ from typing import Any
 import anyio
 from mcp.server.fastmcp import Context, FastMCP
 
+from . import __version__
 from .config import allow_unsafe_root, is_shared_workspace, is_unsafe_project_root
 from .database import Database
 from .indexer import index_project
 from .projects import ProjectResolver, ResolvedProject
+from .render import normalize_format, render_context, render_recall, render_search
 from .retrieval import (
     forget_memory,
     get_context,
@@ -23,9 +25,18 @@ from .retrieval import (
     search_memories,
     update_memory,
 )
+from .structure import get_structure, structure_from_index, structure_summary
 from .watcher import watch_project
 
 logger = logging.getLogger(__name__)
+
+# Compact responses deliberately use smaller snippets than the library
+# defaults.  The renderer enforces a second, hard character budget.
+_COMPACT_SNIPPET_CHARS = 200
+_COMPACT_MEMORY_CHARS = 160
+_COMPACT_LINES = 4
+_JSON_SNIPPET_CHARS = 900
+_JSON_LINES = 12
 
 
 class IndexCoordinator:
@@ -42,12 +53,12 @@ class IndexCoordinator:
         with self._guard:
             return self._locks.setdefault(key, Lock())
 
-    def ensure_indexed(self, root: str | Path) -> dict:
+    def ensure_indexed(self, root: str | Path, *, trigger: str = "mcp") -> dict:
         root = Path(root).expanduser().resolve()
         lock = self._lock_for(root)
         with lock:
             self._database.register_project(root)
-            return index_project(self._database, root).as_dict()
+            return index_project(self._database, root, trigger=trigger).as_dict()
 
     def start_watcher(
         self,
@@ -146,12 +157,11 @@ def build_server(
     server = FastMCP(
         "amom",
         instructions=(
-            "Local project memory. Call memory_begin_task at the start of every "
-            "coding task and memory_finish_task at the end of every meaningful "
-            "task. If a tool reports the shared workspace or the wrong project, "
-            "call memory_use_project with the absolute checkout path once, then "
-            "continue. Never save secrets, credentials, personal data, or "
-            "transient narration."
+            "Local project memory. Start tasks with memory_begin_task and "
+            "finish them with memory_finish_task. Retrieval returns compact "
+            "text; use response_format='locations' for paths and lines only. "
+            "If the wrong project is reported, call memory_use_project once. "
+            "Never save secrets or transient narration."
         ),
     )
 
@@ -159,28 +169,61 @@ def build_server(
         project_root_arg: str | None, ctx: Context | None
     ) -> ResolvedProject:
         resolved = await resolver.resolve(project_root_arg, ctx)
-        if watch:
+        if (
+            watch
+            and not resolved.shared_workspace
+            and not is_unsafe_project_root(resolved.root)
+        ):
             coordinator.start_watcher(resolved.root, interval=index_interval)
         return resolved
 
-    def ensure_index(resolved: ResolvedProject) -> None:
-        coordinator.ensure_indexed(resolved.root)
+    def ensure_index(resolved: ResolvedProject, *, trigger: str = "task") -> None:
+        # The shared workspace is an installer fallback, not a real checkout.
+        # It stays registered so retrieval can answer safely, but is never
+        # indexed: there is nothing useful there and it would pollute history.
+        if resolved.shared_workspace:
+            return
+        coordinator.ensure_indexed(resolved.root, trigger=trigger)
 
     @server.tool()
     async def memory_begin_task(
-        query: str,
+        query: str = "",
         ctx: Context | None = None,
-        max_tokens: int = 2500,
-        limit: int = 10,
+        max_tokens: int = 600,
+        limit: int = 3,
+        include_content: bool = False,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """START EVERY coding task with this tool. Detect the active project (from project_root, the MCP client's workspace roots, or the configured root), refresh its index incrementally, and return relevant code, symbols, dependencies, and saved memories. Pass project_root when the project cannot be detected automatically."""
+    ) -> Any:
+        """Start every task here. Resolve/index the project and return a minimal context pack: structure, top hits, and memories. Pass a short query or omit it for orientation only. response_format=compact|locations|json."""
         resolved = await resolve(project_root, ctx)
-        await anyio.to_thread.run_sync(ensure_index, resolved)
-        context = get_context(
-            database, resolved.root, query, max_tokens=max_tokens, limit=limit
+        await anyio.to_thread.run_sync(
+            lambda: ensure_index(resolved, trigger="task")
         )
-        return _project_payload(resolved, **context)
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
+        context = get_context(
+            database,
+            resolved.root,
+            query,
+            max_tokens=max_tokens,
+            limit=limit,
+            include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
+        )
+        payload = _project_payload(resolved, **context)
+        if format_value == "json":
+            return payload
+        return render_context(
+            payload,
+            detail=format_value,
+            max_chars=max(600, max_tokens * 4),
+        )
 
     @server.tool()
     async def memory_finish_task(
@@ -192,7 +235,7 @@ def build_server(
         unresolved: list[str] | None = None,
         project_root: str | None = None,
     ) -> dict:
-        """END EVERY meaningful coding task with this tool. Save only durable, reusable knowledge learned during the task: decisions, architecture discoveries, verified fixes, pitfalls, and unresolved work. Do not save routine narration, temporary state, secrets, or guesses."""
+        """End every meaningful task. Save durable decisions, discoveries, verified fixes, pitfalls, and unresolved work; returns ids only. Never save secrets, guesses, or narration."""
         resolved = await resolve(project_root, ctx)
         groups = [
             ("progress", summary),
@@ -209,14 +252,21 @@ def build_server(
                 if not value or value in seen:
                     continue
                 seen.add(value)
+                memory = remember(
+                    database,
+                    value,
+                    root=resolved.root,
+                    category=category,
+                    source="mcp-agent",
+                )
+                # Returning the full content again would waste the tokens the
+                # tool is supposed to save. The id is enough for later edits.
                 saved.append(
-                    remember(
-                        database,
-                        value,
-                        root=resolved.root,
-                        category=category,
-                        source="mcp-agent",
-                    )
+                    {
+                        "id": memory["id"],
+                        "category": memory["category"],
+                        "deduplicated": memory["deduplicated"],
+                    }
                 )
         return _project_payload(
             resolved,
@@ -228,41 +278,87 @@ def build_server(
     async def memory_get_context(
         query: str,
         ctx: Context | None = None,
-        max_tokens: int = 2000,
-        limit: int = 8,
+        max_tokens: int = 600,
+        limit: int = 3,
+        include_content: bool = False,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """Retrieve a compact context pack for a focused follow-up lookup."""
+    ) -> Any:
+        """Focused follow-up context. Smaller than a repository scan; response_format=locations is cheapest. Set include_content=true only for a full chunk."""
         resolved = await resolve(project_root, ctx)
-        await anyio.to_thread.run_sync(ensure_index, resolved)
-        context = get_context(
-            database, resolved.root, query, max_tokens=max_tokens, limit=limit
+        await anyio.to_thread.run_sync(
+            lambda: ensure_index(resolved, trigger="task")
         )
-        return _project_payload(resolved, **context)
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
+        context = get_context(
+            database,
+            resolved.root,
+            query,
+            max_tokens=max_tokens,
+            limit=limit,
+            include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
+        )
+        payload = _project_payload(resolved, **context)
+        if format_value == "json":
+            return payload
+        return render_context(
+            payload,
+            detail=format_value,
+            max_chars=max(600, max_tokens * 4),
+        )
 
     @server.tool()
     async def memory_search_code(
         query: str,
         ctx: Context | None = None,
-        limit: int = 8,
+        limit: int = 2,
+        include_content: bool = False,
+        response_format: str = "compact",
         project_root: str | None = None,
-    ) -> dict:
-        """Search indexed source chunks and symbols in the active project."""
+    ) -> Any:
+        """Search code and symbols. Compact mode returns a path, exact line range, and one short snippet plus cheap locations. response_format=compact|locations|json."""
         resolved = await resolve(project_root, ctx)
-        await anyio.to_thread.run_sync(ensure_index, resolved)
-        return _project_payload(
-            resolved, **search_code(database, resolved.root, query, limit)
+        await anyio.to_thread.run_sync(
+            lambda: ensure_index(resolved, trigger="task")
         )
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
+        result = search_code(
+            database,
+            resolved.root,
+            query,
+            limit,
+            include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
+        )
+        payload = _project_payload(resolved, **result)
+        if format_value == "json":
+            return payload
+        return render_search(payload, detail=format_value)
 
     @server.tool()
     async def memory_remember(
         content: str,
         ctx: Context | None = None,
         category: str = "note",
+        tags: list[str] | None = None,
+        importance: float | None = None,
         global_scope: bool = False,
         project_root: str | None = None,
     ) -> dict:
-        """Save a durable decision, convention, pitfall, or useful project fact. Never save secrets or transient narration."""
+        """Save a durable decision, convention, pitfall, or project fact. Near-duplicates merge. Never save secrets or narration."""
         resolved = await resolve(project_root, ctx)
         memory = remember(
             database,
@@ -270,6 +366,8 @@ def build_server(
             root=None if global_scope else resolved.root,
             category=category,
             source="mcp-agent",
+            tags=tags,
+            importance=importance,
         )
         return _project_payload(resolved, memory=memory, global_scope=global_scope)
 
@@ -278,11 +376,13 @@ def build_server(
         memory_id: int,
         content: str,
         ctx: Context | None = None,
-        category: str = "note",
+        category: str | None = None,
+        tags: list[str] | None = None,
+        importance: float | None = None,
         global_scope: bool = False,
         project_root: str | None = None,
     ) -> dict:
-        """Correct an existing memory in place, keeping its id. Use global_scope=true only for a global memory."""
+        """Correct a memory in place; category is preserved unless supplied. Use global_scope=true only for a global memory."""
         resolved = await resolve(project_root, ctx)
         memory = update_memory(
             database,
@@ -291,6 +391,8 @@ def build_server(
             root=None if global_scope else resolved.root,
             category=category,
             global_scope=global_scope,
+            tags=tags,
+            importance=importance,
         )
         return _project_payload(resolved, memory=memory)
 
@@ -301,7 +403,7 @@ def build_server(
         global_scope: bool = False,
         project_root: str | None = None,
     ) -> dict:
-        """Delete a wrong or obsolete memory. Project memories require the active project; pass global_scope=true for a global memory."""
+        """Delete a wrong or obsolete memory. Pass global_scope=true for a global memory."""
         resolved = await resolve(project_root, ctx)
         result = forget_memory(
             database,
@@ -316,14 +418,16 @@ def build_server(
         project_root: str,
         ctx: Context | None = None,
     ) -> dict:
-        """Pin this MCP session to a project checkout and register/index it. Use this once when memory_begin_task reports the shared workspace instead of your current project."""
+        """Pin this session to a checkout and register/index it. Use once when memory_begin_task reports the shared workspace."""
         resolved = await resolver.resolve(project_root, ctx)
-        await anyio.to_thread.run_sync(ensure_index, resolved)
+        await anyio.to_thread.run_sync(
+            lambda: ensure_index(resolved, trigger="mcp")
+        )
         return _project_payload(resolved, registered=True)
 
     @server.tool()
     def memory_projects() -> dict:
-        """List every project registered in the shared local database."""
+        """List registered projects."""
         projects = database.list_projects()
         return {"projects": projects, "count": len(projects)}
 
@@ -331,13 +435,121 @@ def build_server(
     async def memory_recall(
         query: str,
         ctx: Context | None = None,
-        limit: int = 8,
+        limit: int = 3,
+        max_chars: int = 160,
+        response_format: str = "compact",
+        project_root: str | None = None,
+    ) -> Any:
+        """Search saved memories only; ranking favors durable, fresh, frequently recalled facts. response_format=compact|locations|json."""
+        resolved = await resolve(project_root, ctx)
+        format_value = normalize_format(response_format)
+        memories = search_memories(
+            database,
+            query,
+            resolved.root,
+            limit,
+            max_chars=max_chars if format_value != "json" else max(max_chars, 600),
+        )
+        payload = _project_payload(resolved, memories=memories, count=len(memories))
+        if format_value == "json":
+            return payload
+        return render_recall(
+            memories,
+            project=resolved.project.get("name"),
+            detail=format_value,
+            warning=payload.get("warning"),
+        )
+
+    @server.tool()
+    async def memory_search(
+        query: str,
+        ctx: Context | None = None,
+        limit: int = 2,
+        include_content: bool = False,
+        response_format: str = "compact",
+        project_root: str | None = None,
+    ) -> Any:
+        """Quick search across code, symbols, and memories; prefer over separate calls. response_format=compact|locations|json."""
+        resolved = await resolve(project_root, ctx)
+        await anyio.to_thread.run_sync(
+            lambda: ensure_index(resolved, trigger="task")
+        )
+        format_value = normalize_format(response_format)
+        if include_content and format_value != "json":
+            # Full chunks defeat the compact budget; keep the explicit request
+            # intact by returning the structured payload instead.
+            format_value = "json"
+        compact = format_value != "json"
+        code = search_code(
+            database,
+            resolved.root,
+            query,
+            limit,
+            include_content=include_content,
+            max_chars=_COMPACT_SNIPPET_CHARS if compact else _JSON_SNIPPET_CHARS,
+            max_lines=_COMPACT_LINES if compact else _JSON_LINES,
+        )
+        memories = search_memories(
+            database,
+            query,
+            resolved.root,
+            limit,
+            max_chars=_COMPACT_MEMORY_CHARS if compact else 600,
+        )
+        payload = _project_payload(
+            resolved,
+            files=code["files"],
+            symbols=code["symbols"],
+            memories=memories,
+            returned=len(code["files"]) + len(code["symbols"]) + len(memories),
+        )
+        if format_value == "json":
+            return payload
+        return render_search(payload, detail=format_value)
+
+    @server.tool()
+    async def memory_project_structure(
+        ctx: Context | None = None,
+        include_tree: bool = False,
+        max_entries: int = 100,
         project_root: str | None = None,
     ) -> dict:
-        """Find previous decisions, lessons, and other saved memories in the active project."""
+        """Project structure summary: languages, directories, entry points. Set include_tree=true for a bounded file tree."""
         resolved = await resolve(project_root, ctx)
-        memories = search_memories(database, query, resolved.root, limit)
-        return _project_payload(resolved, memories=memories, count=len(memories))
+        await anyio.to_thread.run_sync(
+            lambda: ensure_index(resolved, trigger="task")
+        )
+        project = database.get_project(resolved.root)
+        if not project:
+            return _project_payload(resolved, registered=False)
+        structure = structure_from_index(
+            database, project["id"], max_tree_entries=max_entries
+        )
+        payload = structure_summary(structure, limit=20) or {}
+        payload["tree"] = structure.get("tree", []) if include_tree else []
+        return _project_payload(resolved, structure=payload, registered=True)
+
+    @server.tool()
+    async def memory_history(
+        ctx: Context | None = None,
+        limit: int = 8,
+        kind: str | None = None,
+        project_root: str | None = None,
+    ) -> dict:
+        """Recent project events and index runs; use to resume after a context reset."""
+        resolved = await resolve(project_root, ctx)
+        project = database.get_project(resolved.root)
+        if not project:
+            return _project_payload(resolved, registered=False, events=[])
+        events = database.list_events(project["id"], limit=limit, kind=kind)
+        runs = database.list_runs(project["id"], limit=min(limit, 10))
+        return _project_payload(
+            resolved,
+            registered=True,
+            events=events,
+            runs=runs,
+            count=len(events),
+        )
 
     @server.tool()
     async def memory_index_project(
@@ -346,7 +558,9 @@ def build_server(
     ) -> dict:
         """Manually request an incremental project index refresh."""
         resolved = await resolve(project_root, ctx)
-        result = await anyio.to_thread.run_sync(coordinator.ensure_indexed, resolved.root)
+        result = await anyio.to_thread.run_sync(
+            lambda: coordinator.ensure_indexed(resolved.root, trigger="mcp")
+        )
         return _project_payload(resolved, **result)
 
     @server.tool()
@@ -354,7 +568,7 @@ def build_server(
         ctx: Context | None = None,
         project_root: str | None = None,
     ) -> dict:
-        """Return index counts, memory counts, and the active project's last indexing time."""
+        """Index counts, memory health, structure summary, and last index time."""
         resolved = await resolve(project_root, ctx)
         project = database.get_project(resolved.root)
         if not project:
@@ -362,10 +576,18 @@ def build_server(
                 resolved, registered=False, root=str(resolved.root)
             )
         counts = database.project_counts(project["id"])
+        memory_stats = database.memory_stats(project["id"])
+        structure = get_structure(database, project["id"])
         return _project_payload(
             resolved,
             registered=True,
-            status={"project": project, "counts": counts},
+            version=__version__,
+            status={
+                "project": project,
+                "counts": counts,
+                "memory_stats": memory_stats,
+                "structure": structure_summary(structure),
+            },
             counts=counts,
         )
 

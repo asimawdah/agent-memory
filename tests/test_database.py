@@ -61,12 +61,69 @@ def test_legacy_database_is_migrated_without_data_loss(tmp_path: Path):
         assert "last_used_at" in columns
 
 
+def test_project_delete_cascades_and_cleans_fts_indexes(
+    database: Database, project_root: Path
+):
+    from amom.indexer import index_project
+    from amom.retrieval import remember
+
+    (project_root / "alpha.py").write_text(
+        "def alpha():\n    return 1\n", encoding="utf-8"
+    )
+    project = database.register_project(project_root)
+    index_project(database, project_root)
+    remember(database, "alpha decision", root=project_root, category="decision")
+
+    with database.connect() as connection:
+        connection.execute("DELETE FROM projects WHERE id=?", (project["id"],))
+        assert connection.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM chunk_fts").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM symbol_fts").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM memory_fts").fetchone()[0] == 0
+
+    # Rowids can be reused after the cascade; the FTS tables must accept them.
+    new_memory = remember(database, "global decision", category="decision")
+    assert new_memory["id"] == 1
+
+
+def test_history_is_capped_per_project(database: Database, project_root: Path):
+    project = database.register_project(project_root)
+    for index in range(510):
+        database.record_event(project["id"], "test", f"event {index}")
+    for index in range(210):
+        database.record_run(project["id"], {"indexed": index})
+
+    with database.connect() as connection:
+        event_count = connection.execute(
+            "SELECT COUNT(*) FROM project_events WHERE project_id=?",
+            (project["id"],),
+        ).fetchone()[0]
+        run_count = connection.execute(
+            "SELECT COUNT(*) FROM project_runs WHERE project_id=?",
+            (project["id"],),
+        ).fetchone()[0]
+    assert event_count == 500
+    assert run_count == 200
+
+
 def test_migrating_twice_is_idempotent(tmp_path: Path):
     path = tmp_path / "memory.sqlite3"
     Database(path)
     Database(path)
     with Database(path).connect() as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_newer_schema_is_refused_instead_of_downgraded(tmp_path: Path):
+    path = tmp_path / "future.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(RuntimeError, match="newer than the supported"):
+        Database(path)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")

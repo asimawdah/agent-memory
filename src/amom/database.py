@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -10,7 +11,42 @@ from pathlib import Path
 
 from .config import allow_unsafe_root, database_path, is_unsafe_project_root
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+# History is useful, but a long-lived shared database must not grow without
+# bound. Keep the most recent rows per project; the UI only ever reads a page.
+MAX_PROJECT_RUNS = 200
+MAX_PROJECT_EVENTS = 500
+
+
+def prune_project_history(
+    connection: sqlite3.Connection, project_id: int | None
+) -> None:
+    """Trim old runs and events for one project (or the global event stream)."""
+    connection.execute(
+        """DELETE FROM project_runs WHERE project_id=? AND id NOT IN (
+               SELECT id FROM project_runs WHERE project_id=?
+               ORDER BY id DESC LIMIT ?
+           )""",
+        (project_id, project_id, MAX_PROJECT_RUNS),
+    )
+    if project_id is None:
+        connection.execute(
+            """DELETE FROM project_events
+               WHERE project_id IS NULL AND id NOT IN (
+                   SELECT id FROM project_events WHERE project_id IS NULL
+                   ORDER BY id DESC LIMIT ?
+               )""",
+            (MAX_PROJECT_EVENTS,),
+        )
+    else:
+        connection.execute(
+            """DELETE FROM project_events WHERE project_id=? AND id NOT IN (
+                   SELECT id FROM project_events WHERE project_id=?
+                   ORDER BY id DESC LIMIT ?
+               )""",
+            (project_id, project_id, MAX_PROJECT_EVENTS),
+        )
 
 
 class Database:
@@ -58,6 +94,12 @@ class Database:
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'"
             ).fetchone()
             version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"Database schema version {version} is newer than the "
+                    f"supported version {SCHEMA_VERSION}. Upgrade Amom before "
+                    "opening this database."
+                )
             self._create_schema(connection)
             if had_schema:
                 # Databases created before schema versioning (user_version=0)
@@ -91,6 +133,21 @@ class Database:
             if version == 1:
                 self._ensure_column(connection, "projects", "last_used_at", "TEXT")
                 version = 2
+            elif version == 2:
+                self._ensure_column(
+                    connection, "files", "line_count", "INTEGER NOT NULL DEFAULT 0"
+                )
+                self._ensure_column(
+                    connection, "memories", "importance", "REAL NOT NULL DEFAULT 0.5"
+                )
+                self._ensure_column(
+                    connection, "memories", "access_count", "INTEGER NOT NULL DEFAULT 0"
+                )
+                self._ensure_column(connection, "memories", "last_accessed_at", "TEXT")
+                self._ensure_column(
+                    connection, "memories", "tags", "TEXT NOT NULL DEFAULT '[]'"
+                )
+                version = 3
             else:  # pragma: no cover - protects against future unhandled schemas
                 break
         return version
@@ -137,6 +194,7 @@ class Database:
                 sha256 TEXT NOT NULL,
                 size INTEGER NOT NULL,
                 mtime_ns INTEGER NOT NULL,
+                line_count INTEGER NOT NULL DEFAULT 0,
                 indexed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(project_id, path)
             );
@@ -190,6 +248,10 @@ class Database:
                 category TEXT NOT NULL,
                 content TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT 'agent',
+                importance REAL NOT NULL DEFAULT 0.5,
+                access_count INTEGER NOT NULL DEFAULT 0,
+                last_accessed_at TEXT,
+                tags TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -198,11 +260,71 @@ class Database:
                 category,
                 tokenize='unicode61'
             );
+            -- FTS5 tables have no foreign keys. These triggers keep them in
+            -- sync when rows are removed indirectly, for example by a project
+            -- cascade or a manual cleanup query.
+            CREATE TRIGGER IF NOT EXISTS chunks_fts_delete
+            AFTER DELETE ON chunks BEGIN
+                DELETE FROM chunk_fts WHERE rowid = old.id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS symbols_fts_delete
+            AFTER DELETE ON symbols BEGIN
+                DELETE FROM symbol_fts WHERE rowid = old.id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS memories_fts_delete
+            AFTER DELETE ON memories BEGIN
+                DELETE FROM memory_fts WHERE rowid = old.id;
+            END;
+            CREATE TABLE IF NOT EXISTS project_runs (
+                id INTEGER PRIMARY KEY,
+                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                trigger TEXT NOT NULL DEFAULT 'manual',
+                status TEXT NOT NULL DEFAULT 'ok',
+                started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                duration_seconds REAL NOT NULL DEFAULT 0,
+                scanned INTEGER NOT NULL DEFAULT 0,
+                indexed INTEGER NOT NULL DEFAULT 0,
+                added INTEGER NOT NULL DEFAULT 0,
+                updated INTEGER NOT NULL DEFAULT 0,
+                unchanged INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                skipped INTEGER NOT NULL DEFAULT 0,
+                symbols INTEGER NOT NULL DEFAULT 0,
+                truncated INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS project_snapshots (
+                id INTEGER PRIMARY KEY,
+                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                structure_hash TEXT NOT NULL,
+                file_count INTEGER NOT NULL DEFAULT 0,
+                symbol_count INTEGER NOT NULL DEFAULT 0,
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                total_lines INTEGER NOT NULL DEFAULT 0,
+                languages TEXT NOT NULL DEFAULT '{}',
+                directories TEXT NOT NULL DEFAULT '{}',
+                entry_points TEXT NOT NULL DEFAULT '[]',
+                tree TEXT NOT NULL DEFAULT '[]',
+                symbol_kinds TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE TABLE IF NOT EXISTS project_events (
+                id INTEGER PRIMARY KEY,
+                project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                detail TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE INDEX IF NOT EXISTS idx_files_project ON files(project_id);
             CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file_id);
             CREATE INDEX IF NOT EXISTS idx_symbols_file ON symbols(file_id);
             CREATE INDEX IF NOT EXISTS idx_imports_file ON imports(file_id);
             CREATE INDEX IF NOT EXISTS idx_memories_project ON memories(project_id);
+            CREATE INDEX IF NOT EXISTS idx_runs_project ON project_runs(project_id, id);
+            CREATE INDEX IF NOT EXISTS idx_snapshots_project
+                ON project_snapshots(project_id, id);
+            CREATE INDEX IF NOT EXISTS idx_events_project
+                ON project_events(project_id, id);
             """
         )
 
@@ -231,6 +353,9 @@ class Database:
         explicit_name = (name or "").strip()
         project_name = explicit_name or project_root.name or "project"
         with self.connect() as connection:
+            created = connection.execute(
+                "SELECT 1 FROM projects WHERE root = ?", (str(project_root),)
+            ).fetchone() is None
             if explicit_name:
                 connection.execute(
                     """INSERT INTO projects(root, name, last_used_at)
@@ -255,6 +380,12 @@ class Database:
                    FROM projects WHERE root = ?""",
                 (str(project_root),),
             ).fetchone()
+            if created:
+                connection.execute(
+                    """INSERT INTO project_events(project_id, kind, summary)
+                       VALUES(?, 'project.registered', ?)""",
+                    (row["id"], f"Registered project {row['name']}"),
+                )
             return dict(row)
 
     def touch_project(self, root: str | Path) -> None:
@@ -308,6 +439,8 @@ class Database:
         *,
         content: str,
         category: str,
+        importance: float | None = None,
+        tags: list[str] | None = None,
     ) -> dict | None:
         with self.connect() as connection:
             row = connection.execute(
@@ -317,9 +450,18 @@ class Database:
                 return None
             connection.execute(
                 """UPDATE memories
-                   SET content = ?, category = ?, updated_at = CURRENT_TIMESTAMP
+                   SET content = ?, category = ?,
+                       importance = COALESCE(?, importance),
+                       tags = COALESCE(?, tags),
+                       updated_at = CURRENT_TIMESTAMP
                    WHERE id = ?""",
-                (content, category, memory_id),
+                (
+                    content,
+                    category,
+                    None if importance is None else max(0.0, min(1.0, importance)),
+                    None if tags is None else json.dumps(tags, ensure_ascii=False),
+                    memory_id,
+                ),
             )
             connection.execute("DELETE FROM memory_fts WHERE rowid = ?", (memory_id,))
             connection.execute(
@@ -365,3 +507,150 @@ class Database:
                     "SELECT COUNT(*) FROM relations WHERE project_id=?", (project_id,)
                 ).fetchone()[0],
             }
+
+    def memory_stats(self, project_id: int) -> dict:
+        """Compact memory health summary used by status tools and the CLI."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """SELECT category, COUNT(*) AS count,
+                          AVG(importance) AS importance
+                   FROM memories WHERE project_id=?
+                   GROUP BY category ORDER BY count DESC""",
+                (project_id,),
+            ).fetchall()
+            stale = connection.execute(
+                """SELECT COUNT(*) FROM memories
+                   WHERE project_id=? AND category IN ('progress','note')
+                     AND updated_at < datetime('now', '-90 days')""",
+                (project_id,),
+            ).fetchone()[0]
+            return {
+                "by_category": [dict(row) for row in rows],
+                "stale_candidates": stale,
+            }
+
+    # ------------------------------------------------------- history / runs
+
+    def record_event(
+        self,
+        project_id: int | None,
+        kind: str,
+        summary: str,
+        detail: dict | None = None,
+    ) -> dict:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """INSERT INTO project_events(project_id, kind, summary, detail)
+                   VALUES(?,?,?,?)""",
+                (
+                    project_id,
+                    kind[:80],
+                    summary[:500],
+                    None
+                    if detail is None
+                    else json.dumps(detail, ensure_ascii=False, default=str),
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM project_events WHERE id=?", (cursor.lastrowid,)
+            ).fetchone()
+            prune_project_history(connection, project_id)
+            return self._decode_event(row)
+
+    def list_events(
+        self,
+        project_id: int | None = None,
+        *,
+        limit: int = 20,
+        kind: str | None = None,
+    ) -> list[dict]:
+        limit = max(1, min(int(limit), 200))
+        clauses = []
+        params: list[object] = []
+        if project_id is not None:
+            clauses.append("project_id = ?")
+            params.append(project_id)
+        if kind:
+            clauses.append("kind LIKE ?")
+            params.append(f"{kind}%")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connect() as connection:
+            rows = connection.execute(
+                f"""SELECT * FROM project_events {where}
+                    ORDER BY id DESC LIMIT ?""",
+                (*params, limit),
+            ).fetchall()
+            return [self._decode_event(row) for row in rows]
+
+    @staticmethod
+    def _decode_event(row: sqlite3.Row | None) -> dict:
+        if row is None:  # pragma: no cover - defensive
+            return {}
+        value = dict(row)
+        detail = value.get("detail")
+        if isinstance(detail, str):
+            try:
+                value["detail"] = json.loads(detail)
+            except json.JSONDecodeError:
+                pass
+        return value
+
+    def record_run(
+        self,
+        project_id: int,
+        result: dict,
+        *,
+        trigger: str = "manual",
+        status: str = "ok",
+    ) -> int:
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """INSERT INTO project_runs(
+                       project_id, trigger, status, duration_seconds, scanned,
+                       indexed, added, updated, unchanged, deleted, skipped,
+                       symbols, truncated)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    project_id,
+                    trigger[:40],
+                    status[:40],
+                    float(result.get("duration_seconds") or 0),
+                    int(result.get("scanned") or 0),
+                    int(result.get("indexed") or 0),
+                    int(result.get("added") or 0),
+                    int(result.get("updated") or 0),
+                    int(result.get("unchanged") or 0),
+                    int(result.get("deleted") or 0),
+                    int(result.get("skipped") or 0),
+                    int(result.get("symbols") or 0),
+                    1 if result.get("truncated") else 0,
+                ),
+            )
+            run_id = int(cursor.lastrowid or 0)
+            prune_project_history(connection, project_id)
+            return run_id
+
+    def list_runs(self, project_id: int, *, limit: int = 20) -> list[dict]:
+        limit = max(1, min(int(limit), 200))
+        with self.connect() as connection:
+            rows = connection.execute(
+                """SELECT * FROM project_runs WHERE project_id=?
+                   ORDER BY id DESC LIMIT ?""",
+                (project_id, limit),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def touch_memories(self, memory_ids: list[int]) -> None:
+        """Record that memories were recalled so ranking can favor useful ones."""
+        ids = sorted({int(item) for item in memory_ids})
+        if not ids:
+            return
+        placeholders = ",".join("?" for _ in ids)
+        with self.connect() as connection:
+            connection.execute(
+                f"""UPDATE memories
+                    SET access_count = access_count + 1,
+                        last_accessed_at = CURRENT_TIMESTAMP
+                    WHERE id IN ({placeholders})""",
+                ids,
+            )
