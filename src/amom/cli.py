@@ -131,15 +131,15 @@ def _handle_search(args) -> int:
         args.query,
         args.limit,
         include_content=args.include_content,
-        max_chars=320 if compact else args.max_chars,
-        max_lines=6 if compact else 12,
+        max_chars=200 if compact else args.max_chars,
+        max_lines=4 if compact else 12,
     )
     memories = search_memories(
         database,
         args.query,
         root,
         args.limit,
-        max_chars=260 if compact else args.max_chars,
+        max_chars=160 if compact else args.max_chars,
     )
     payload = {**result, "memories": memories}
     if format_value == "json":
@@ -162,8 +162,8 @@ def _handle_context(args) -> int:
         max_tokens=args.max_tokens,
         limit=args.limit,
         include_content=args.include_content,
-        max_chars=320 if compact else args.max_chars,
-        max_lines=6 if compact else 12,
+        max_chars=200 if compact else args.max_chars,
+        max_lines=4 if compact else 12,
     )
     if format_value == "json":
         _json(pack)
@@ -172,7 +172,7 @@ def _handle_context(args) -> int:
             render_context(
                 pack,
                 detail=format_value,
-                max_chars=max(800, args.max_tokens * 4),
+                max_chars=max(600, args.max_tokens * 4),
             )
         )
     return 0
@@ -236,7 +236,7 @@ def _handle_recall(args) -> int:
         args.query,
         root,
         args.limit,
-        max_chars=260 if compact else args.max_chars,
+        max_chars=160 if compact else args.max_chars,
     )
     if args.format == "json":
         _json(memories)

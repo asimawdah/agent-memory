@@ -133,8 +133,11 @@ JSON mode returns each file hit with `path`, `language`, `start_line`,
 records.
 
 `--format compact` returns the same evidence as short text lines and is usually
-60–70% smaller. `--format locations` drops snippets and returns only paths,
-ranges, symbol locations, and memory identifiers; it is the cheapest option.
+60–70% smaller. Only the first file hit carries a snippet; later hits are exact
+path/line locations. Compact output uses fixed minimal snippets (200 characters,
+4 lines) and ignores `--max-chars`. `--format locations` drops snippets and
+returns only paths, ranges, symbol locations, and memory identifiers; it is the
+cheapest option.
 
 ```bash
 amom search "token validation" --format compact
@@ -165,7 +168,8 @@ amom context "database migration" --max-tokens 1200 --limit 5
 In JSON mode the `limits` object reports `estimated_chars`, `estimated_tokens`,
 and `truncated`; sections are removed from the end of the pack until it fits.
 `--format compact` renders the same pack as short text with a hard character
-budget. `--format locations` drops snippets entirely.
+budget of `max_tokens × 4` (floor 600), one snippet, and fixed 200-character
+snippets. `--format locations` drops snippets entirely.
 
 ```bash
 amom context "login flow" --format compact --max-tokens 1200
@@ -209,7 +213,8 @@ amom recall "build tool" --limit 5 --max-chars 300
 
 Ranking combines FTS relevance, freshness, category importance, and recall
 frequency. Recalled memories increment an access counter, which is a weak
-positive signal and not a popularity contest.
+positive signal and not a popularity contest. Compact output trims each memory to
+160 characters; `--max-chars` applies to JSON output.
 
 ```bash
 amom recall "token validation" --format compact

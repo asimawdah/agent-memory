@@ -6,6 +6,54 @@ All notable changes to Amom are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+### Added
+
+- Tiered compact output: only the first result carries a code snippet; the
+  remaining hits are locations with exact line ranges. The agent still sees
+  alternatives without paying for duplicate code windows.
+- Per-response item caps for symbols, memories, dependencies, and events.
+- `max_files`, `snippet_files`, `max_symbols`, and `max_memories` options on the
+  text renderers for callers that need more than the minimal default.
+
+### Changed
+
+- **Compact is now a minimal profile.** MCP `memory_search`,
+  `memory_search_code`, and `memory_recall` default to 2/2/3 results;
+  `memory_begin_task` and `memory_get_context` default to 3 results and
+  `max_tokens=600`.
+- Compact snippets are 4 lines / 200 characters (was 6 / 320); compact memories
+  are 160 characters (was 260). JSON keeps the larger 12-line / 900-character
+  window and 600-character memories.
+- Compact contexts show at most 2 dependencies and 1 recent event. Search
+  responses show no dependency or event sections.
+- `memory_project_structure` defaults to `include_tree=false`; request
+  `include_tree=true` for the bounded tree. `memory_history` defaults to 8
+  events (was 15).
+- MCP tool descriptions and server instructions were shortened. Tool
+  definitions (descriptions plus compact input schemas) are now about 7,462
+  characters (~1,866 estimated tokens), down from 8,451 (~2,113); the installed
+  agent instruction block is 689 characters (~173 tokens), down from 1,363
+  (~341).
+- `amom search`, `amom context`, and `amom recall --format compact` use the same
+  minimal renderer. JSON remains the CLI default for scripting.
+
+### Performance
+
+Measured with `python benchmarks/token_efficiency.py` on a synthetic 9-file
+project. All formats see the same six-result payload, so the comparison isolates
+formatting and caps; real MCP defaults also request fewer results.
+
+| Call | JSON | v0.3 compact | v0.4 minimal | Locations |
+| --- | ---: | ---: | ---: | ---: |
+| `memory_search` | 6,739 chars / ~1,685 tokens | 1,610 / ~403 | 579 / ~145 (64% below v0.3) | 332 / ~83 (95% below JSON) |
+| `memory_begin_task` | 7,613 / ~1,904 | 1,712 / ~428 | 803 / ~201 (53% below v0.3) | 556 / ~139 (93% below JSON) |
+
+On Amom's own repository, current MCP compact responses typically measure about
+250–500 characters (~65–125 tokens) for `memory_search` and 475–620 characters
+(~120–155 tokens) for `memory_begin_task`, depending on the query.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
@@ -158,6 +206,7 @@ The CLI renders the same compact text; `--format json` preserves the old shape.
 Initial public baseline: local SQLite project memory, incremental code
 indexing, FTS5 code and memory search, CLI, MCP server, and the initial README.
 
-[Unreleased]: https://github.com/asimawdah/amom/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/asimawdah/amom/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/asimawdah/amom/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/asimawdah/amom/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/asimawdah/amom/compare/v0.1.0...v0.2.0

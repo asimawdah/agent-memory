@@ -12,7 +12,7 @@ Amom does not call a model to summarize or embed content. All ranking and
 trimming are deterministic and local. That keeps results reproducible and avoids
 turning retrieval into another token expense.
 
-## Compact responses by default
+## Minimal responses by default
 
 An MCP client reads text, not a Python object. Serializing a result as JSON
 spends tokens on key names, braces, quotes, and repeated project metadata before
@@ -20,38 +20,46 @@ the agent sees any evidence. The five retrieval tools therefore return compact
 plain text by default:
 
 ```text
-# amom:checkout · 5f 5s 2m
-F src/auth/service.py:42-49
+# amom:checkout · 2f 2s 1m
+F src/auth/service.py:42-45
 def validate_token(token):
     claims = decode(token)
     return claims
-S validate_token function src/auth/service.py:42 · def validate_token(self, token: str) -> Claims:
+F src/auth/middleware.py:18-21
+S validate_token function src/auth/service.py:42
 M #41 decision 2026-12-05: Tokens are validated in middleware.
 ```
 
 Prefixes are stable and cheap to read: `F` file, `S` symbol, `M` memory,
 `D` dependency, `E` event, `!` warning. The header carries the project name and
-result counts. Every renderer has a hard character budget, so a response cannot
+result counts. Only the first file hit carries a snippet; the rest are exact
+path/line locations. A symbol already covered by a rendered file range is not
+repeated. Every renderer also has a hard character budget, so a response cannot
 grow with repository size, match count, or memory length.
 
 `response_format="locations"` is the cheapest useful mode. It returns only
 coordinates and identifiers:
 
 ```text
-# amom:checkout · 5f 5s 2m
+# amom:checkout · 2f 2s 1m
 F src/auth/service.py:42-55
+F src/auth/middleware.py:18-21
 S validate_token function src/auth/service.py:42
 M #41 decision: Tokens are validated in middleware.
 ```
 
 Measured with `python benchmarks/token_efficiency.py` on a synthetic 9-file
-project:
+project. All formats see the same six-result payload, so the table isolates
+formatting and caps; real MCP defaults also request fewer results.
 
-| Call | JSON | Compact | Locations |
-| --- | ---: | ---: | ---: |
-| `memory_search` | 6,739 chars / ~1,685 tokens | 1,610 / ~403 (76% fewer) | 657 / ~165 (90% fewer) |
-| `memory_begin_task` | 7,613 / ~1,904 | 1,712 / ~428 (78% fewer) | 1,099 / ~275 (86% fewer) |
+| Call | JSON | v0.3 compact | v0.4 minimal | Locations |
+| --- | ---: | ---: | ---: | ---: |
+| `memory_search` | 6,739 chars / ~1,685 tokens | 1,610 / ~403 | 579 / ~145 (64% below v0.3) | 332 / ~83 (95% below JSON) |
+| `memory_begin_task` | 7,613 / ~1,904 | 1,712 / ~428 | 803 / ~201 (53% below v0.3) | 556 / ~139 (93% below JSON) |
 
+On Amom's own repository, current MCP compact responses typically measure about
+250–500 characters (~65–125 tokens) for `memory_search` and 475–620 characters
+(~120–155 tokens) for `memory_begin_task`, depending on the query.
 `response_format="json"` remains available for programmatic clients. The CLI
 exposes the same choice as `--format compact|locations|json`.
 
@@ -63,8 +71,9 @@ the match. The agent can open exactly those lines, or ask a narrower follow-up.
 It does not need to read `service.py` end to end to learn where validation
 lives.
 
-Compact mode uses up to 6 lines and 320 characters per file hit. JSON mode uses
-up to 12 lines and 900 characters and adds `language`, `score`, and the full
+Compact mode gives a snippet to the first file hit only: up to 4 lines and 200
+characters. The remaining hits are path/line locations. JSON mode uses up to 12
+lines and 900 characters per hit and adds `language`, `score`, and the full
 envelope fields. Symbol results carry the qualified name, kind, path, line, and
 a short signature in compact mode; JSON mode adds the end line and score.
 
@@ -126,8 +135,9 @@ a stale status update even when both match the query. Recalled memories incremen
 an access counter, but the boost is capped so popular memories cannot drown out
 a better textual match.
 
-Ranked memories are trimmed to 260 characters in compact responses and 600
-characters in JSON responses. A memory that was trimmed reports
+Ranked memories are trimmed to 160 characters in compact responses and 600
+characters in JSON responses. Compact search responses include at most two
+memories; `memory_recall` shows three. A memory that was trimmed reports
 `content_truncated: true` in JSON mode; compact mode marks the cut with `…`.
 
 ## Snippets
@@ -138,7 +148,7 @@ thousands of tokens before the agent has learned anything precise.
 For each matching chunk, Amom finds the first line containing a query term and
 returns a window around it:
 
-- compact MCP responses: up to 6 lines and 320 characters;
+- compact MCP responses: first hit only, up to 4 lines and 200 characters;
 - JSON and library responses: up to 12 lines and 900 characters;
 - the window is centred with roughly one third of the lines before the match;
 - the exact `start_line` and `end_line` are returned;
@@ -149,7 +159,7 @@ The renderer can trim a snippet again to satisfy the response budget. The
 reported end line is recomputed from the text that was actually sent, so the
 range always matches the evidence.
 
-Memory snippets are similarly bounded: 260 characters in compact MCP
+Memory snippets are similarly bounded: 160 characters in compact MCP
 responses, 600 in JSON and library responses, and the CLI's `--max-chars` value
 when explicitly set.
 
@@ -163,7 +173,7 @@ object containing:
 - matching symbols;
 - ranked memories;
 - dependency edges touching the retrieved files;
-- the latest four project events;
+- recent project events (up to four in JSON, one in compact);
 - a short usage hint;
 - budget metadata.
 
@@ -177,17 +187,37 @@ deterministically:
 3. any remaining disconnected dependencies.
 
 Compact responses use the same pack, then a second text renderer enforces its
-own hard character budget (`max_tokens × 4`, with a floor of 800 characters).
-It adds sections in priority order — header, query, files, symbols, memories,
-dependencies, events — and stops with a trailing `…` when the budget is full.
-The JSON response reports `estimated_chars`, `estimated_tokens`, and
-`truncated`.
+own hard character budget (`max_tokens × 4`, with a floor of 600 characters).
+MCP task tools default to `max_tokens=600` and three results. Compact context
+shows at most two symbols, two memories, two dependency edges, and one event;
+the first file hit carries the only snippet. It adds sections in priority
+order — header, query, files, symbols, memories, dependencies, events — and
+stops with a trailing `…` when the budget is full. The JSON response reports
+`estimated_chars`, `estimated_tokens`, and `truncated`.
 
 This is a guardrail, not an exact tokenizer. Four characters per token is a
 reasonable estimate for English and source code, but it can undercount dense
 punctuation, CJK text, or generated code. The measured reductions above are
 character counts from real responses, so they are directly comparable between
 formats.
+
+## Fixed overhead
+
+Retrieval responses are not the only token cost. MCP clients usually send tool
+definitions with every request, and many agents load their instruction file at
+session start. Both grew as Amom gained features, so they are part of the
+default budget:
+
+| Overhead | 0.3 | 0.4 |
+| --- | ---: | ---: |
+| MCP tool definitions (15 tools) | 8,451 chars / ~2,113 tokens | 7,462 / ~1,866 |
+| Installed agent instruction block | 1,363 / ~341 | 689 / ~173 |
+
+Tool descriptions are one sentence each and keep the words an agent needs to
+choose the right tool. The installed block keeps the lifecycle, safety, and
+retrieval-format rules while dropping repetition. Together they remove about
+1,660 characters (~415 estimated tokens) of fixed overhead before any retrieval
+call is made.
 
 ## Structure snapshots
 
@@ -205,8 +235,9 @@ summary includes:
 - the snapshot time and structure hash.
 
 Snapshots are only rewritten when the structure hash changes, and the latest 20
-are retained. `memory_project_structure` can return a bounded file tree when the
-agent needs more detail; `amom structure --no-tree` omits it.
+are retained. `memory_project_structure` returns the summary by default; pass
+`include_tree=true` when the agent needs a bounded file tree. `amom structure
+--no-tree` omits the tree on the CLI.
 
 ## Memory hygiene
 
@@ -238,11 +269,11 @@ explicitly. Deletion requires `--apply`.
 ### Start
 
 ```
-memory_begin_task(query="fix token refresh race", max_tokens=2000)
+memory_begin_task(query="fix token refresh race")
 ```
 
-The response orients the agent before it lists files. The query should describe
-the task, not repeat the repository name.
+The defaults (`max_tokens=600`, `limit=3`, compact) orient the agent before it
+lists files. The query should describe the task, not repeat the repository name.
 
 ### During work
 
@@ -271,17 +302,19 @@ meant to save.
 
 ## Recommended budgets
 
-| Task type | `max_tokens` | `limit` | `max_chars` |
+| Task type | `max_tokens` | `limit` | Notes |
 | --- | --- | --- | --- |
-| Orient in a familiar project | 1000–1500 | 5 | 600 |
-| Normal feature work | 1500–2000 | 8 | 900 |
-| Unfamiliar subsystem | 2500–3000 | 8–10 | 900 |
-| Precise implementation lookup | n/a | 3–5 | 900 |
-| Memory-only recall | n/a | 5 | 400 |
+| Default task start | `600` | `3` | The MCP defaults; use them for most tasks. |
+| Familiar project, broad question | `600–900` | `3` | A narrower follow-up is cheaper than a larger pack. |
+| Unfamiliar subsystem | `1000–1500` | `4–5` | Escalate only after a focused query. |
+| Precise implementation lookup | n/a | `2–3` | Prefer `locations`, then open the cited range. |
+| Memory-only recall | n/a | `3` | Compact memories are capped at 160 characters. |
 
-Start smaller than you think you need. If the pack is truncated, ask a narrower
-question rather than raising the budget. A smaller, better-targeted pack is
-usually more useful than a large one.
+Compact snippets are fixed at 200 characters and 4 lines, and compact memories
+at 160 characters; `max_chars` only changes JSON recall and non-compact library
+calls. Start smaller than you think you need. If the pack is truncated, ask a
+narrower question rather than raising the budget. A smaller, better-targeted pack
+is usually more useful than a large one.
 
 ## Anti-patterns
 

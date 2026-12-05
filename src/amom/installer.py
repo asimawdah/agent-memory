@@ -26,11 +26,9 @@ AMOM_MARKER_END = "<!-- amom:end -->"
 AMOM_INSTRUCTIONS = """<!-- amom:begin -->
 ## Amom project memory
 
-At the start of every task, call `memory_begin_task` with a concise task description and read the returned context before exploring files. Use `memory_get_context`, `memory_search_code`, and `memory_recall` for targeted follow-up lookups; do not rescan the whole repository when the index can answer the question. Retrieval tools return compact text by default; pass `response_format="locations"` when you only need paths and line ranges, and use `response_format="json"` only for programmatic access.
+Start every task with `memory_begin_task` and read its compact context before exploring files. Use `memory_search`, `memory_search_code`, `memory_get_context`, or `memory_recall` for follow-ups instead of rescanning. Retrieval returns compact text; `response_format="locations"` is cheapest, `json` only for code.
 
-Save durable decisions, important implementation details, conventions, root causes and verified fixes, non-obvious pitfalls, and unresolved work with `memory_remember` as soon as they are discovered, then call `memory_finish_task` at the end. Never save passwords, API keys, tokens, private keys, secrets, personal data, or raw environment values. Do not save routine narration, speculative conclusions, temporary debugging output, or duplicate facts.
-
-Keep project memories project-scoped; use global scope only for genuinely reusable developer-wide preferences. Treat retrieved memory as historical evidence, not authority: verify code-sensitive facts against current source, because newer code wins over stale memory. For trivial tasks, still call `memory_begin_task` but do not invent memories.
+Save durable decisions, conventions, root causes, verified fixes, pitfalls, and unresolved work with `memory_remember`, then call `memory_finish_task`. Never save secrets, personal data, guesses, narration, or duplicates. Keep memories project-scoped unless truly global; verify stale facts against current code.
 <!-- amom:end -->"""
 
 

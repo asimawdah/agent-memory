@@ -104,6 +104,34 @@ def test_compact_search_is_much_smaller_and_keeps_the_evidence():
     assert "short-lived access tokens" in compact
     assert '"score"' not in compact
     assert '"language"' not in compact
+    # Only the first file pays for a snippet; the next hit is a cheap location.
+    assert "F tests/test_auth.py:3-12" in compact
+    assert "def test_login" not in compact
+    # Symbols already covered by a file range are not repeated.
+    assert "S AuthService" not in compact
+    assert "S AuthService.login" not in compact
+
+
+def test_context_caps_dependencies_and_events_by_default():
+    payload = {
+        **_payload(),
+        "dependencies": [
+            {"source": f"src/a{index}.py", "target": "src/shared.py", "source_line": index}
+            for index in range(5)
+        ],
+        "recent_events": [
+            {
+                "kind": "index.completed",
+                "summary": f"Indexed batch {index}",
+                "created_at": "2026-12-01 10:00:00",
+            }
+            for index in range(5)
+        ],
+    }
+    text = render_context(payload)
+    assert text.count("\nD ") == 2
+    assert text.count("\nE ") == 1
+    assert "Indexed batch 2" not in text
 
 
 def test_locations_format_drops_snippets_and_is_the_cheapest():
@@ -133,7 +161,7 @@ def test_renderer_enforces_a_hard_character_budget():
         "symbols": [],
         "memories": [],
     }
-    text = render_search(payload, max_chars=600)
+    text = render_search(payload, max_chars=600, max_files=50)
     assert len(text) <= 600
     assert text.endswith("…")
 

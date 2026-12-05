@@ -545,3 +545,83 @@ def test_extended_task_tools_expose_structure_history_and_compact_search(
         run_session(runtime, roots_callback(project), scenario)
     finally:
         runtime.close()
+
+
+def test_minimal_defaults_cap_output_and_skip_the_structure_tree(tmp_path: Path):
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    for index in range(6):
+        (project / "src" / f"module_{index}.py").write_text(
+            f"class TokenService{index}:\n"
+            "    def handle(self, token):\n"
+            "        return token\n",
+            encoding="utf-8",
+        )
+    (project / "README.md").write_text("# Token services\n", encoding="utf-8")
+    database = Database(tmp_path / "memory.sqlite3")
+    runtime = build_server(database=database, root=project, watch=False)
+
+    async def scenario(session):
+        for index in range(4):
+            error, _, _ = await call(
+                session,
+                "memory_remember",
+                {
+                    "content": f"Token service boundary rule {index}.",
+                    "category": "architecture",
+                },
+            )
+            assert error is False
+
+        error, compact = await raw_call(
+            session, "memory_begin_task", {"query": "TokenService"}
+        )
+        assert error is False
+        assert compact.startswith("# amom:")
+        assert compact.count("\nF ") <= 3
+        assert compact.count("\nS ") <= 2
+        assert compact.count("\nM ") <= 2
+        assert len(compact) < 1200
+
+        error, search = await raw_call(
+            session, "memory_search", {"query": "TokenService"}
+        )
+        assert error is False
+        assert search.count("\nF ") <= 2
+        assert search.count("\nS ") <= 2
+        assert search.count("\nM ") <= 2
+        assert len(search) < 900
+
+        error, raw_json = await raw_call(
+            session,
+            "memory_search",
+            {"query": "TokenService", "response_format": "json"},
+        )
+        assert error is False
+        payload = json.loads(raw_json)
+        assert len(payload["files"]) <= 2
+        assert len(payload["memories"]) <= 2
+
+        error, raw_context = await raw_call(
+            session,
+            "memory_begin_task",
+            {"query": "TokenService", "response_format": "json"},
+        )
+        assert error is False
+        context = json.loads(raw_context)
+        assert len(context["files"]) <= 3
+        assert len(context["memories"]) <= 3
+
+        error, raw_structure = await raw_call(session, "memory_project_structure")
+        assert error is False
+        structure = json.loads(raw_structure)
+        assert structure["structure"]["tree"] == []
+
+        error, raw_history = await raw_call(session, "memory_history")
+        assert error is False
+        assert len(json.loads(raw_history)["events"]) <= 8
+
+    try:
+        run_session(runtime, roots_callback(project), scenario)
+    finally:
+        runtime.close()

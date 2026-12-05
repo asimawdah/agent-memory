@@ -25,9 +25,10 @@ ruff check src tests
 python benchmarks/token_efficiency.py
 ```
 
-The benchmark builds a temporary project and prints JSON, compact, and locations
-response sizes. Keep the compact/locations reductions in the 60–90% range; a
-large regression usually means metadata crept back into the renderer.
+The benchmark builds a temporary project and prints JSON, v0.3 compact, current
+minimal compact, and locations response sizes. Compact should stay far below
+JSON; if metadata creeps back into the renderer or item caps rise, the reduction
+drops quickly.
 
 Build the distributions:
 
@@ -120,6 +121,8 @@ Retrieval changes affect token cost and answer quality. Keep these invariants:
 
 - Results carry a path and exact line range.
 - Snippets default to a bounded window, not a whole chunk.
+- Only the first file hit carries a snippet; later hits are cheap locations.
+- Compact output caps files, symbols, and memories per response.
 - `include_content` remains an explicit opt-in.
 - Context packs respect `max_tokens` and report whether they were truncated.
 - Near-duplicate memories merge instead of accumulating.

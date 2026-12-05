@@ -143,16 +143,20 @@ scanner; see [SECURITY.md](SECURITY.md).
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| Search results per category | `8` | CLI `search`, `context`; MCP uses 5 (`memory_search`, `memory_search_code`, `memory_recall`) or 6 (`memory_begin_task`, `memory_get_context`). |
-| Compact snippet lines | up to `6` | Match-centred window in MCP compact text. |
+| Search results per category | `8` | CLI `search`, `context`. MCP uses `2` (`memory_search`, `memory_search_code`) or `3` (`memory_begin_task`, `memory_get_context`, `memory_recall`). |
+| Compact file hits | `3` files, `1` snippet | Later file hits are exact path/line locations only. |
+| Compact symbols and memories | `2` each | `memory_recall` returns up to `3` memories. |
+| Compact snippet lines | up to `4` | Match-centred window in compact text. |
 | JSON snippet lines | up to `12` | Match-centred window in JSON and library responses. |
-| Compact snippet characters | `320` | Further trimmed to the response budget. |
+| Compact snippet characters | `200` | Further trimmed to the response budget. |
 | JSON snippet characters | `900` | CLI `--max-chars` and library default. |
-| Compact memory characters | `260` | `memory_recall`, `memory_search`, and task context. |
+| Compact memory characters | `160` | `memory_recall`, `memory_search`, and task context. |
 | JSON memory characters | `600` | `memory_recall --format json` and library default. |
-| Context token budget | `1500` | MCP task tools; CLI default is `2000`. Approximate, four characters per token. |
-| Compact response budget | `max_tokens × 4`, floor `800` | Hard character cap in the text renderer. |
-| Locations response budget | `1200` | Hard cap when only paths and line numbers are returned. |
+| Context token budget | `600` | MCP task tools; CLI default is `2000`. Approximate, four characters per token. |
+| Compact search budget | `900` characters | Hard cap for `memory_search` and `memory_search_code`. |
+| Compact context budget | `max_tokens × 4`, floor `600` | Hard cap for `memory_begin_task`, `memory_get_context`, and CLI `--format compact`. |
+| Compact recall budget | `700` characters | Hard cap for `memory_recall`. |
+| Locations response budget | `600` | Hard cap when only paths and line numbers are returned. |
 | Result limit clamp | `1..50` | Library search and recall clamp the requested limit. |
 | Memory content limit | `20,000` characters | Hard storage limit. |
 | Tags per memory | `12` | Each tag truncated to 40 characters. |
@@ -163,8 +167,9 @@ project metadata, and JSON punctuation; `locations` also omits snippets. Use
 JSON when a client needs the full envelope or an exact machine-readable shape.
 
 The `max_tokens` budget is an estimate, not a tokenizer. It is deliberately
-conservative. When a pack is truncated, narrow the query or lower `limit`
-rather than raising the budget and reading noise.
+conservative. When a pack is truncated, narrow the query instead of raising the
+budget and reading noise. The defaults are intentionally small: ask a focused
+follow-up rather than pre-emptively increasing `limit` or `max_tokens`.
 
 ## Memory categories
 

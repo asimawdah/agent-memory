@@ -144,9 +144,11 @@ The behavior must cover:
 - During work, use `memory_get_context`, `memory_search`, `memory_search_code`,
   and `memory_recall` for targeted follow-ups. Do not rescan the whole repository
   when the index can answer the question.
-- Retrieval tools return compact text by default. Use
-  `response_format="locations"` when only paths and line ranges are needed, and
-  `response_format="json"` only when a client must inspect every field.
+- Retrieval tools return compact text by default. Defaults are deliberately
+  minimal: two or three results per category and one 200-character snippet. Run
+  a focused follow-up instead of raising `limit` or `max_tokens` pre-emptively.
+  Use `response_format="locations"` when only paths and line ranges are needed,
+  and `response_format="json"` only when a client must inspect every field.
 - Save durable decisions, implementation details, conventions, root causes,
   verified fixes, non-obvious pitfalls, and unresolved work immediately with
   `memory_remember`.

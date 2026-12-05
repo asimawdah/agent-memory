@@ -163,6 +163,22 @@ clears it.
 - A project with zero indexed files returns no code hits. Run `amom index` and
   inspect `scanned` and `skipped`.
 
+## Results are truncated or too short
+
+Compact output is minimal by design: two or three hits per category, one
+200-character snippet, and 160-character memories. A trailing `…` means the
+hard character budget stopped the response.
+
+- Run a narrower follow-up instead of raising `limit` or `max_tokens`
+  pre-emptively.
+- Request `response_format="json"` with a higher `limit` when a client needs the
+  full envelope.
+- Use `response_format="locations"` when paths and line ranges are enough; it is
+  cheaper but has no snippets.
+- `include_content=true` returns full chunks and is an explicit opt-in.
+- If the exact range is known, open the returned path directly instead of
+  searching again.
+
 ## Results are stale
 
 - Run `amom index` manually.

@@ -44,7 +44,7 @@ The five retrieval tools accept `response_format`:
 
 | Value | Shape | Use for |
 | --- | --- | --- |
-| `compact` | Plain text, default | Normal agent work. Small snippets with exact ranges. |
+| `compact` | Plain text, default | Normal agent work. One tiny snippet, then cheap locations. |
 | `locations` | Plain text | Cheapest option when the agent only needs paths and line numbers. |
 | `json` | Structured object | Programmatic clients that need every field. |
 
@@ -52,18 +52,21 @@ Compact output is line-oriented rather than JSON, so the agent does not pay for
 key names, braces, quotes, or repeated project metadata:
 
 ```text
-# amom:checkout · 5f 5s 2m
-F src/auth/service.py:42-49
+# amom:checkout · 2f 2s 1m
+F src/auth/service.py:42-45
 def validate_token(token):
     claims = decode(token)
     return claims
-S validate_token function src/auth/service.py:42 · def validate_token(self, token: str) -> Claims:
+F src/auth/middleware.py:18-21
+S validate_token function src/auth/service.py:42
 M #41 decision 2026-12-05: Tokens are validated in middleware.
 ```
 
 The prefixes are stable: `F` file hit, `S` symbol, `M` memory, `D` dependency,
-`E` project event, `!` warning. A trailing `…` means the hard character budget
-trimmed the response. `locations` drops snippets and symbol signatures entirely.
+`E` project event, `!` warning. Only the first file hit carries a snippet; the
+rest are exact path/line locations. Symbols already covered by a rendered file
+range are omitted. A trailing `…` means the hard character budget trimmed the
+response. `locations` drops snippets and symbol signatures entirely.
 
 `include_content=true` forces the JSON payload because a full chunk cannot fit a
 compact budget. Pass `response_format="json"` explicitly if a client needs the
@@ -77,8 +80,8 @@ timestamps, and so on).
 ```
 memory_begin_task(
   query: str = "",
-  max_tokens: int = 1500,
-  limit: int = 6,
+  max_tokens: int = 600,
+  limit: int = 3,
   include_content: bool = False,
   response_format: str = "compact",
   project_root: str | None = None,
@@ -91,9 +94,10 @@ a compact context pack. Call this before exploring files.
 - `query` is a short description of the task. Omit it to receive the
   structure summary and recent events without code or memory hits. A useful
   query names the feature, symbol, error, or subsystem.
-- `max_tokens` bounds the estimated response size. Sections are pruned until
-  the pack fits.
-- `limit` caps each result category.
+- `max_tokens` bounds the estimated response size. The default `600` is a
+  minimal task-start pack; sections are pruned until the pack fits.
+- `limit` caps each result category. The default `3` is intentionally small;
+  ask a narrower follow-up instead of increasing it pre-emptively.
 - `include_content` returns full indexed chunks instead of match-centred
   snippets. Use it only when the snippet is insufficient; it forces JSON.
 - `response_format` selects `compact`, `locations`, or `json` (see
@@ -109,7 +113,7 @@ The following fields apply to `response_format="json"`:
 | `symbols` | Definitions with `name`, `qualified_name`, `kind`, line range, `signature`, `score`. |
 | `memories` | Ranked memories with compact content. |
 | `dependencies` | Import edges touching a retrieved file. |
-| `recent_events` | The latest four project events. |
+| `recent_events` | The latest four project events; compact output shows one. |
 | `hint` | A short instruction to open only cited line ranges. |
 | `limits` | `max_tokens`, `snippet_chars`, `estimated_chars`, `estimated_tokens`, `truncated`. |
 
@@ -155,15 +159,16 @@ secrets, credentials, or guesses.
 ```
 memory_search(
   query: str,
-  limit: int = 5,
+  limit: int = 2,
   include_content: bool = False,
   response_format: str = "compact",
   project_root: str | None = None,
 )
 ```
 
-One compact search across files, symbols, and memories. Prefer it over separate
-calls when you need a quick answer. JSON mode returns `files`, `symbols`,
+One minimal search across files, symbols, and memories. Prefer it over separate
+calls when you need a quick answer. Compact mode shows at most two files (one
+snippet), two symbols, and two memories. JSON mode returns `files`, `symbols`,
 `memories`, and `returned`.
 
 ### `memory_search_code`
@@ -171,7 +176,7 @@ calls when you need a quick answer. JSON mode returns `files`, `symbols`,
 ```
 memory_search_code(
   query: str,
-  limit: int = 5,
+  limit: int = 2,
   include_content: bool = False,
   response_format: str = "compact",
   project_root: str | None = None,
@@ -179,17 +184,18 @@ memory_search_code(
 ```
 
 Searches indexed chunks and extracted symbols. JSON mode returns `files`,
-`symbols`, and `returned`. Compact mode uses up to 6 lines and 320 characters
-per file hit; JSON mode uses up to 12 lines and 900 characters. Both report
-exact line numbers.
+`symbols`, and `returned`. Compact mode gives a snippet to the first file hit
+only (up to 4 lines and 200 characters); later hits are exact line locations.
+JSON mode uses up to 12 lines and 900 characters. Both report exact line
+numbers; symbols already covered by a file range are omitted.
 
 ### `memory_get_context`
 
 ```
 memory_get_context(
   query: str,
-  max_tokens: int = 1500,
-  limit: int = 6,
+  max_tokens: int = 600,
+  limit: int = 3,
   include_content: bool = False,
   response_format: str = "compact",
   project_root: str | None = None,
@@ -205,8 +211,8 @@ retrieving.
 ```
 memory_recall(
   query: str,
-  limit: int = 5,
-  max_chars: int = 260,
+  limit: int = 3,
+  max_chars: int = 160,
   response_format: str = "compact",
   project_root: str | None = None,
 )
@@ -309,21 +315,22 @@ stale candidates, and a structure summary.
 
 ```
 memory_project_structure(
-  include_tree: bool = True,
+  include_tree: bool = False,
   max_entries: int = 200,
   project_root: str | None = None,
 )
 ```
 
 Returns the saved structure snapshot: file and symbol counts, languages,
-directories, entry points, symbol kinds, and an optional bounded file tree.
-Call this instead of walking an unfamiliar repository.
+directories, entry points, and symbol kinds. The bounded file tree is off by
+default; set `include_tree=true` when you need it. Call this instead of walking
+an unfamiliar repository.
 
 ### `memory_history`
 
 ```
 memory_history(
-  limit: int = 15,
+  limit: int = 8,
   kind: str | None = None,
   project_root: str | None = None,
 )
@@ -389,14 +396,15 @@ Aliases include `adr`/`choice` → `decision`, `gotcha`/`trap` → `pitfall`,
 
 | Situation | Suggested call |
 | --- | --- |
-| Start of task | `memory_begin_task(query="...", max_tokens=1500-2500)` |
-| Quick symbol or phrase lookup | `memory_search(query="...", limit=5)` |
+| Start of task | `memory_begin_task(query="...")` with the defaults |
+| Quick symbol or phrase lookup | `memory_search(query="...")` with the defaults |
 | Only need paths and lines | `memory_search(..., response_format="locations")` |
-| Prior decisions only | `memory_recall(query="...", limit=5, max_chars=400)` |
-| Deep dive on one subsystem | `memory_get_context(query="...", max_tokens=3000, limit=6)` |
+| Prior decisions only | `memory_recall(query="...")` with the defaults |
+| Deep dive on one subsystem | `memory_get_context(query="...", limit=4)` after a focused query |
 | Need exact implementation | `memory_search_code(..., include_content=true)` for one or two hits |
 
-These calls return compact text by default. Large `max_tokens` values do not
-make retrieval smarter; they only allow more material into the response. Start
-small and ask a narrower question if the pack is truncated. Use
-`response_format="json"` only when a client needs the full structured envelope.
+These calls return compact text by default with intentionally small result caps.
+Large `max_tokens` values do not make retrieval smarter; they only allow more
+material into the response. Start small and ask a narrower question if the pack
+is truncated. Use `response_format="json"` only when a client needs the full
+structured envelope.

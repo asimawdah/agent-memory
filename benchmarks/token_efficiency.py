@@ -4,10 +4,15 @@ Run from the repository root:
 
     python benchmarks/token_efficiency.py
 
-The benchmark builds a synthetic project, indexes it, and compares the JSON
-payload with the compact and locations renderers.  It uses characters as the
-stable metric and reports a four-characters-per-token estimate, matching the
-budget model used by the library.
+The benchmark builds a synthetic project, indexes it, and compares four shapes
+of the same data: JSON, the previous compact renderer, the current minimal
+compact renderer, and locations-only. It uses characters as the stable metric
+and reports a four-characters-per-token estimate, matching the budget model
+used by the library.
+
+The current MCP defaults also request fewer results (2 for search, 3 for task
+context), so real default responses are smaller than the "minimal" row here,
+which renders the same six-result payload as the other rows.
 """
 
 from __future__ import annotations
@@ -20,6 +25,19 @@ from amom.database import Database
 from amom.indexer import index_project
 from amom.render import render_context, render_search
 from amom.retrieval import get_context, remember, search_code, search_memories
+
+LEGACY_RENDER = {
+    "max_chars": 2600,
+    "max_files": 6,
+    "snippet_files": 6,
+    "max_symbols": 6,
+    "max_memories": 6,
+    "max_dependencies": 6,
+    "max_events": 4,
+    "max_lines": 6,
+    "snippet_chars": 320,
+    "memory_chars": 260,
+}
 
 
 def build_project(root: Path) -> None:
@@ -65,19 +83,30 @@ def build_project(root: Path) -> None:
         )
 
 
-def measure(label: str, json_payload: object, compact: str, locations: str) -> None:
+def measure(
+    label: str,
+    json_payload: object,
+    legacy: str,
+    minimal: str,
+    locations: str,
+    *,
+    legacy_label: str,
+) -> None:
     json_text = json.dumps(json_payload, ensure_ascii=False, indent=2)
     sizes = {
         "json": len(json_text),
-        "compact": len(compact),
+        legacy_label: len(legacy),
+        "minimal": len(minimal),
         "locations": len(locations),
     }
     print(f"\n{label}")
     for name, size in sizes.items():
-        print(f"  {name:9} {size:6} chars  ~{(size + 3) // 4:5} tokens")
-    for name in ("compact", "locations"):
+        print(f"  {name:16} {size:6} chars  ~{(size + 3) // 4:5} tokens")
+    for name in (legacy_label, "minimal", "locations"):
         reduction = 100 * (1 - sizes[name] / sizes["json"])
-        print(f"  {name:9} {reduction:5.1f}% smaller than JSON")
+        print(f"  {name:16} {reduction:5.1f}% smaller than JSON")
+    further = 100 * (1 - sizes["minimal"] / sizes[legacy_label])
+    print(f"  minimal is {further:.1f}% smaller than {legacy_label}")
 
 
 def main() -> None:
@@ -110,19 +139,28 @@ def main() -> None:
         code = search_code(database, root, query, limit=6)
         memories = search_memories(database, query, root, limit=5, max_chars=260)
         search_payload = {**code, "memories": memories}
+        legacy_search = {
+            key: value
+            for key, value in LEGACY_RENDER.items()
+            if key not in {"max_dependencies", "max_events"}
+        }
         measure(
             "memory_search",
             search_payload,
+            render_search(search_payload, **legacy_search),
             render_search(search_payload),
             render_search(search_payload, detail="locations"),
+            legacy_label="v0.3 compact",
         )
 
         context = get_context(database, root, query, max_tokens=1500, limit=6)
         measure(
             "memory_begin_task",
             context,
+            render_context(context, **LEGACY_RENDER),
             render_context(context, max_chars=1500 * 4),
             render_context(context, detail="locations", max_chars=1500 * 4),
+            legacy_label="v0.3 compact",
         )
 
 

@@ -160,9 +160,10 @@ most two chunks and three symbols per path.
 
 Each code hit is a match-centred window with the exact snippet line range. JSON
 and library responses use up to 12 lines and 900 characters; MCP compact
-responses use up to 6 lines and 320 characters. `include_content` returns the
-full chunk and its chunk range when explicitly requested, and forces JSON so the
-compact renderer cannot silently truncate it.
+responses use up to 4 lines and 200 characters, and only the first file hit
+carries a snippet. `include_content` returns the full chunk and its chunk range
+when explicitly requested, and forces JSON so the compact renderer cannot
+silently truncate it.
 
 MCP retrieval tools pass their payload through `render.py`, which emits
 line-oriented text (`F` file, `S` symbol, `M` memory, `D` dependency, `E` event)
@@ -190,8 +191,11 @@ disconnected dependencies, then the largest remaining item one at a time, and
 reports `estimated_chars`, `estimated_tokens`, and `truncated` in JSON mode.
 
 Compact mode then renders the pack through `render.py` under the same
-`max_tokens × 4` budget (floor 800 characters). Sections are appended in
-priority order and the response ends with `…` if the budget is exhausted.
+`max_tokens × 4` budget (floor 600 characters). Only the first file hit carries
+a snippet (200 characters, 4 lines); later hits are path/line locations. Compact
+output caps files, symbols, memories, dependencies, and events, and omits symbols
+already covered by a rendered file range. Sections are appended in priority order
+and the response ends with `…` if the budget is exhausted.
 
 The budget is a guardrail, not a tokenizer. Four characters per token is a
 conservative estimate for English and source code.

@@ -45,8 +45,9 @@ The [agent setup guide](docs/AGENT_SETUP_PROMPT.md) explains how to configure su
 
 - **Stop re-discovering the same project.** Decisions, conventions, root causes,
   and unresolved work survive context resets and are shared across agents.
-- **Spend tokens on evidence, not noise.** Search returns compact plain text by
-  default: a path, an exact line range, and a six-line snippet. JSON is opt-in.
+- **Spend tokens on evidence, not noise.** Search returns minimal plain text by
+  default: one short snippet, cheap line locations for alternatives, and no JSON
+  metadata. JSON is opt-in.
 - **Keep projects separate.** Code and memories are project-scoped by default.
   Only explicitly global memories cross project boundaries.
 - **Start from zero configuration.** Point a search, context, or memory command
@@ -240,21 +241,28 @@ recommended usage.
 Amom is built to reduce the two largest sources of agent token waste: reading
 whole files and re-discovering context that was already learned.
 
-- MCP retrieval returns plain text, not JSON, by default. On the reproducible
-  benchmark, `memory_search` is 76% smaller than the structured payload;
-  `response_format="locations"` is 90% smaller because it returns only paths and
-  line ranges. Run `python benchmarks/token_efficiency.py` to verify it.
+- MCP retrieval returns minimal plain text, not JSON, by default. On the
+  reproducible benchmark, `memory_search` is 91% smaller than the structured
+  payload; `response_format="locations"` is 95% smaller. Run
+  `python benchmarks/token_efficiency.py` to verify it.
+- The minimal profile is also 64% smaller than the 0.3 compact profile for
+  search and 53% smaller for task context.
 - Queries are analyzed into exact identifiers plus camelCase/snake_case parts;
   common stopwords are removed.
 - Results are ranked with BM25, path matches, symbol-name matches, category
   importance, freshness, and recall frequency.
-- Compact code hits are six lines / 320 characters around the first match, with
-  exact line ranges. JSON mode keeps the larger 12-line / 900-character window.
-- Compact memories are 260 characters; JSON mode keeps 600.
-- `memory_begin_task` starts with a structure summary and recent history, so the
-  agent does not walk the repository to learn its shape.
+- Only the first hit carries a code snippet (4 lines / 200 characters). The
+  remaining hits are exact path/line locations, and symbols already covered by
+  a file range are not repeated. JSON mode keeps the larger 12-line /
+  900-character window.
+- Compact memories are 160 characters; JSON mode keeps 600.
+- `memory_begin_task` starts with a structure summary, at most two memories, two
+  dependencies, and one recent event, so the agent does not walk the repository
+  to learn its shape.
 - Every compact response has a hard character budget, and context packs accept
   `max_tokens`; the renderer stops at the budget instead of returning noise.
+- Tool descriptions and the installed agent instruction block were shortened,
+  reducing fixed per-session and per-request overhead.
 - Near-duplicate memories merge, and `amom prune` previews stale low-value notes.
 
 ```bash

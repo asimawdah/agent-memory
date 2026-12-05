@@ -32,9 +32,9 @@ logger = logging.getLogger(__name__)
 
 # Compact responses deliberately use smaller snippets than the library
 # defaults.  The renderer enforces a second, hard character budget.
-_COMPACT_SNIPPET_CHARS = 320
-_COMPACT_MEMORY_CHARS = 260
-_COMPACT_LINES = 6
+_COMPACT_SNIPPET_CHARS = 200
+_COMPACT_MEMORY_CHARS = 160
+_COMPACT_LINES = 4
 _JSON_SNIPPET_CHARS = 900
 _JSON_LINES = 12
 
@@ -157,14 +157,11 @@ def build_server(
     server = FastMCP(
         "amom",
         instructions=(
-            "Local project memory. Call memory_begin_task at the start of every "
-            "coding task and memory_finish_task at the end of every meaningful "
-            "task. Retrieval tools return compact text by default; use "
-            "response_format='locations' for paths and lines only, or 'json' "
-            "only for programmatic access. If a tool reports the shared "
-            "workspace or the wrong project, call memory_use_project with the "
-            "absolute checkout path once, then continue. Never save secrets, "
-            "credentials, personal data, or transient narration."
+            "Local project memory. Start tasks with memory_begin_task and "
+            "finish them with memory_finish_task. Retrieval returns compact "
+            "text; use response_format='locations' for paths and lines only. "
+            "If the wrong project is reported, call memory_use_project once. "
+            "Never save secrets or transient narration."
         ),
     )
 
@@ -192,13 +189,13 @@ def build_server(
     async def memory_begin_task(
         query: str = "",
         ctx: Context | None = None,
-        max_tokens: int = 1500,
-        limit: int = 6,
+        max_tokens: int = 600,
+        limit: int = 3,
         include_content: bool = False,
         response_format: str = "compact",
         project_root: str | None = None,
     ) -> Any:
-        """START EVERY coding task here. Detect the active project, register it if new, refresh the index incrementally, and return a compact context pack: structure, relevant snippets, symbols, dependencies, memories, and recent history. Pass a short task query, or omit it to receive structure and recent context only. response_format: compact (default, smallest), locations (paths and lines only), or json (full structured payload)."""
+        """Start every task here. Resolve/index the project and return a minimal context pack: structure, top hits, and memories. Pass a short query or omit it for orientation only. response_format=compact|locations|json."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
@@ -225,7 +222,7 @@ def build_server(
         return render_context(
             payload,
             detail=format_value,
-            max_chars=max(800, max_tokens * 4),
+            max_chars=max(600, max_tokens * 4),
         )
 
     @server.tool()
@@ -238,7 +235,7 @@ def build_server(
         unresolved: list[str] | None = None,
         project_root: str | None = None,
     ) -> dict:
-        """END EVERY meaningful coding task with this tool. Save only durable, reusable knowledge learned during the task: decisions, architecture discoveries, verified fixes, pitfalls, and unresolved work. Do not save routine narration, temporary state, secrets, or guesses."""
+        """End every meaningful task. Save durable decisions, discoveries, verified fixes, pitfalls, and unresolved work; returns ids only. Never save secrets, guesses, or narration."""
         resolved = await resolve(project_root, ctx)
         groups = [
             ("progress", summary),
@@ -281,13 +278,13 @@ def build_server(
     async def memory_get_context(
         query: str,
         ctx: Context | None = None,
-        max_tokens: int = 1500,
-        limit: int = 6,
+        max_tokens: int = 600,
+        limit: int = 3,
         include_content: bool = False,
         response_format: str = "compact",
         project_root: str | None = None,
     ) -> Any:
-        """Retrieve a compact context pack for a focused follow-up lookup. Snippets and memories are trimmed to the token budget; set include_content=true only when the full indexed chunk is required. response_format: compact (default), locations, or json."""
+        """Focused follow-up context. Smaller than a repository scan; response_format=locations is cheapest. Set include_content=true only for a full chunk."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
@@ -314,19 +311,19 @@ def build_server(
         return render_context(
             payload,
             detail=format_value,
-            max_chars=max(800, max_tokens * 4),
+            max_chars=max(600, max_tokens * 4),
         )
 
     @server.tool()
     async def memory_search_code(
         query: str,
         ctx: Context | None = None,
-        limit: int = 5,
+        limit: int = 2,
         include_content: bool = False,
         response_format: str = "compact",
         project_root: str | None = None,
     ) -> Any:
-        """Search indexed code and symbols. Returns match-centred snippets with exact line ranges by default. response_format: compact (default), locations (paths and lines only), or json."""
+        """Search code and symbols. Compact mode returns a path, exact line range, and one short snippet plus cheap locations. response_format=compact|locations|json."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
@@ -361,7 +358,7 @@ def build_server(
         global_scope: bool = False,
         project_root: str | None = None,
     ) -> dict:
-        """Save a durable decision, convention, pitfall, or useful project fact. Near-duplicates merge automatically. Never save secrets or transient narration."""
+        """Save a durable decision, convention, pitfall, or project fact. Near-duplicates merge. Never save secrets or narration."""
         resolved = await resolve(project_root, ctx)
         memory = remember(
             database,
@@ -385,7 +382,7 @@ def build_server(
         global_scope: bool = False,
         project_root: str | None = None,
     ) -> dict:
-        """Correct an existing memory in place, keeping its id. The category is preserved unless a new one is supplied. Use global_scope=true only for a global memory."""
+        """Correct a memory in place; category is preserved unless supplied. Use global_scope=true only for a global memory."""
         resolved = await resolve(project_root, ctx)
         memory = update_memory(
             database,
@@ -406,7 +403,7 @@ def build_server(
         global_scope: bool = False,
         project_root: str | None = None,
     ) -> dict:
-        """Delete a wrong or obsolete memory. Project memories require the active project; pass global_scope=true for a global memory."""
+        """Delete a wrong or obsolete memory. Pass global_scope=true for a global memory."""
         resolved = await resolve(project_root, ctx)
         result = forget_memory(
             database,
@@ -421,7 +418,7 @@ def build_server(
         project_root: str,
         ctx: Context | None = None,
     ) -> dict:
-        """Pin this MCP session to a project checkout and register/index it. Use this once when memory_begin_task reports the shared workspace instead of your current project."""
+        """Pin this session to a checkout and register/index it. Use once when memory_begin_task reports the shared workspace."""
         resolved = await resolver.resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="mcp")
@@ -430,7 +427,7 @@ def build_server(
 
     @server.tool()
     def memory_projects() -> dict:
-        """List every project registered in the shared local database."""
+        """List registered projects."""
         projects = database.list_projects()
         return {"projects": projects, "count": len(projects)}
 
@@ -438,12 +435,12 @@ def build_server(
     async def memory_recall(
         query: str,
         ctx: Context | None = None,
-        limit: int = 5,
-        max_chars: int = 260,
+        limit: int = 3,
+        max_chars: int = 160,
         response_format: str = "compact",
         project_root: str | None = None,
     ) -> Any:
-        """Find previous decisions, lessons, and other saved memories. Ranking favors durable categories, freshness, and frequently recalled facts. response_format: compact (default), locations, or json."""
+        """Search saved memories only; ranking favors durable, fresh, frequently recalled facts. response_format=compact|locations|json."""
         resolved = await resolve(project_root, ctx)
         format_value = normalize_format(response_format)
         memories = search_memories(
@@ -467,12 +464,12 @@ def build_server(
     async def memory_search(
         query: str,
         ctx: Context | None = None,
-        limit: int = 5,
+        limit: int = 2,
         include_content: bool = False,
         response_format: str = "compact",
         project_root: str | None = None,
     ) -> Any:
-        """One compact search across code, symbols, and memories. Prefer this over separate calls when you need a quick answer without a full context pack. response_format: compact (default), locations (paths and lines only), or json."""
+        """Quick search across code, symbols, and memories; prefer over separate calls. response_format=compact|locations|json."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
@@ -513,11 +510,11 @@ def build_server(
     @server.tool()
     async def memory_project_structure(
         ctx: Context | None = None,
-        include_tree: bool = True,
-        max_entries: int = 200,
+        include_tree: bool = False,
+        max_entries: int = 100,
         project_root: str | None = None,
     ) -> dict:
-        """Return the indexed project structure: languages, directories, entry points, and an optional bounded file tree. Call this instead of walking the repository at the start of an unfamiliar task."""
+        """Project structure summary: languages, directories, entry points. Set include_tree=true for a bounded file tree."""
         resolved = await resolve(project_root, ctx)
         await anyio.to_thread.run_sync(
             lambda: ensure_index(resolved, trigger="task")
@@ -535,11 +532,11 @@ def build_server(
     @server.tool()
     async def memory_history(
         ctx: Context | None = None,
-        limit: int = 15,
+        limit: int = 8,
         kind: str | None = None,
         project_root: str | None = None,
     ) -> dict:
-        """Return recent project history: registrations, index runs, structure snapshots, and memory changes. Useful for resuming work after a context reset."""
+        """Recent project events and index runs; use to resume after a context reset."""
         resolved = await resolve(project_root, ctx)
         project = database.get_project(resolved.root)
         if not project:
@@ -571,7 +568,7 @@ def build_server(
         ctx: Context | None = None,
         project_root: str | None = None,
     ) -> dict:
-        """Return index counts, memory health, structure summary, and the active project's last indexing time."""
+        """Index counts, memory health, structure summary, and last index time."""
         resolved = await resolve(project_root, ctx)
         project = database.get_project(resolved.root)
         if not project:

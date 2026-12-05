@@ -15,12 +15,12 @@ from __future__ import annotations
 
 from .search import truncate_text
 
-DEFAULT_SEARCH_CHARS = 2_600
-DEFAULT_LOCATION_CHARS = 1_200
-DEFAULT_RECALL_CHARS = 1_400
-DEFAULT_SNIPPET_CHARS = 320
-DEFAULT_MEMORY_CHARS = 260
-DEFAULT_SNIPPET_LINES = 6
+DEFAULT_SEARCH_CHARS = 900
+DEFAULT_LOCATION_CHARS = 600
+DEFAULT_RECALL_CHARS = 700
+DEFAULT_SNIPPET_CHARS = 200
+DEFAULT_MEMORY_CHARS = 160
+DEFAULT_SNIPPET_LINES = 4
 
 _FORMATS = frozenset({"compact", "locations", "json"})
 
@@ -136,17 +136,17 @@ def _structure_line(structure: object) -> str:
     languages = structure.get("languages")
     if isinstance(languages, dict) and languages:
         top = []
-        for name, data in list(languages.items())[:4]:
+        for name, data in list(languages.items())[:3]:
             files = data.get("files", 0) if isinstance(data, dict) else data
             top.append(f"{name}:{files}")
         parts.append(" ".join(str(item) for item in top))
     directories = structure.get("directories")
     if isinstance(directories, dict) and directories:
-        parts.append("top:" + ",".join(str(name) for name in list(directories)[:4]))
+        parts.append("top:" + ",".join(str(name) for name in list(directories)[:3]))
     entry_points = structure.get("entry_points")
     if isinstance(entry_points, list) and entry_points:
         parts.append(
-            "entry:" + ",".join(str(item) for item in entry_points[:3])
+            "entry:" + ",".join(str(item) for item in entry_points[:2])
         )
     return " · ".join(parts)
 
@@ -194,7 +194,7 @@ def _symbol_line(item: dict, *, detail: str) -> str:
     line = int(item.get("start_line") or 0)
     value = f"S {name} {kind} {path}:{line}"
     if detail == "compact":
-        signature = _one_line(item.get("signature"), 120)
+        signature = _one_line(item.get("signature"), 100)
         if signature and signature != name:
             value += f" · {signature}"
     return value
@@ -205,7 +205,7 @@ def _memory_line(item: dict, *, detail: str, content_chars: int) -> str:
     category = str(item.get("category") or "note")
     prefix = f"M #{memory_id} {category}"
     if detail == "locations":
-        content = _one_line(item.get("content"), 80)
+        content = _one_line(item.get("content"), 60)
         return f"{prefix}: {content}" if content else prefix
     date = _date(item.get("updated_at") or item.get("created_at"))
     if date:
@@ -223,7 +223,7 @@ def _dependency_line(item: dict) -> str:
 
 def _event_line(item: dict) -> str:
     kind = str(item.get("kind") or "event")
-    summary = _one_line(item.get("summary"), 120)
+    summary = _one_line(item.get("summary"), 100)
     date = _date(item.get("created_at"))
     value = f"E {kind}: {summary}" if summary else f"E {kind}"
     return f"{value} · {date}" if date else value
@@ -245,21 +245,33 @@ def _render_items(
     payload: dict,
     *,
     detail: str,
+    max_files: int,
+    snippet_files: int,
+    max_symbols: int,
+    max_memories: int,
     max_lines: int,
     snippet_chars: int,
     memory_chars: int,
-    include_dependencies: bool,
-    include_events: bool,
+    max_dependencies: int,
+    max_events: int,
 ) -> None:
     files = payload.get("files") or []
     symbols = payload.get("symbols") or []
     memories = payload.get("memories") or []
 
+    # Only the first few hits carry a snippet. The rest are locations: the
+    # agent gets cheap alternative coordinates without paying for duplicate
+    # code windows.
     rendered_files: list[dict] = []
-    for item in files:
+    for index, item in enumerate(files[:max_files]):
+        file_detail = (
+            "compact"
+            if detail == "compact" and index < snippet_files
+            else "locations"
+        )
         header, snippet, start, end = _file_block(
             item,
-            detail=detail,
+            detail=file_detail,
             max_lines=max_lines,
             max_chars=snippet_chars,
         )
@@ -269,25 +281,31 @@ def _render_items(
             {"path": item.get("path"), "start_line": start, "end_line": end}
         )
 
+    shown_symbols = 0
     for item in symbols:
-        if detail == "compact" and _covered_by_files(item, rendered_files):
+        if shown_symbols >= max_symbols:
+            break
+        # A symbol inside an already-rendered file range is redundant in both
+        # formats: the path and line range already point at it.
+        if _covered_by_files(item, rendered_files):
             continue
         if not budget.add(_symbol_line(item, detail=detail)):
             break
+        shown_symbols += 1
 
-    for item in memories:
+    for item in memories[:max_memories]:
         if not budget.add(
             _memory_line(item, detail=detail, content_chars=memory_chars)
         ):
             break
 
-    if include_dependencies:
-        for item in payload.get("dependencies") or []:
+    if max_dependencies:
+        for item in (payload.get("dependencies") or [])[:max_dependencies]:
             if not budget.add(_dependency_line(item)):
                 break
 
-    if include_events:
-        for item in payload.get("recent_events") or []:
+    if max_events:
+        for item in (payload.get("recent_events") or [])[:max_events]:
             if not budget.add(_event_line(item)):
                 break
 
@@ -303,6 +321,10 @@ def render_search(
     *,
     detail: str = "compact",
     max_chars: int = DEFAULT_SEARCH_CHARS,
+    max_files: int = 3,
+    snippet_files: int = 1,
+    max_symbols: int = 2,
+    max_memories: int = 2,
     max_lines: int = DEFAULT_SNIPPET_LINES,
     snippet_chars: int = DEFAULT_SNIPPET_CHARS,
     memory_chars: int = DEFAULT_MEMORY_CHARS,
@@ -329,11 +351,15 @@ def render_search(
         budget,
         payload,
         detail=detail,
+        max_files=max_files,
+        snippet_files=snippet_files,
+        max_symbols=max_symbols,
+        max_memories=max_memories,
         max_lines=max_lines,
         snippet_chars=snippet_chars,
         memory_chars=memory_chars,
-        include_dependencies=False,
-        include_events=False,
+        max_dependencies=0,
+        max_events=0,
     )
     return budget.text()
 
@@ -343,6 +369,12 @@ def render_context(
     *,
     detail: str = "compact",
     max_chars: int = DEFAULT_SEARCH_CHARS,
+    max_files: int = 3,
+    snippet_files: int = 1,
+    max_symbols: int = 2,
+    max_memories: int = 2,
+    max_dependencies: int = 2,
+    max_events: int = 1,
     max_lines: int = DEFAULT_SNIPPET_LINES,
     snippet_chars: int = DEFAULT_SNIPPET_CHARS,
     memory_chars: int = DEFAULT_MEMORY_CHARS,
@@ -367,11 +399,15 @@ def render_context(
         budget,
         payload,
         detail=detail,
+        max_files=max_files,
+        snippet_files=snippet_files,
+        max_symbols=max_symbols,
+        max_memories=max_memories,
         max_lines=max_lines,
         snippet_chars=snippet_chars,
         memory_chars=memory_chars,
-        include_dependencies=True,
-        include_events=True,
+        max_dependencies=max_dependencies,
+        max_events=max_events,
     )
     return budget.text()
 
@@ -382,6 +418,7 @@ def render_recall(
     project: object = "",
     detail: str = "compact",
     max_chars: int = DEFAULT_RECALL_CHARS,
+    max_memories: int = 3,
     memory_chars: int = DEFAULT_MEMORY_CHARS,
     warning: str | None = None,
 ) -> str:
@@ -394,7 +431,7 @@ def render_recall(
     if not memories and not warning:
         budget.add("no matches")
         return budget.text()
-    for item in memories:
+    for item in memories[:max_memories]:
         if not budget.add(
             _memory_line(item, detail=detail, content_chars=memory_chars)
         ):
